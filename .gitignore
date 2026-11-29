@@ -1,0 +1,9 @@
+node_modules/
+pnpm-lock.yaml
+.DS_Store
+*.log
+.env
+.env.*
+!.env.example
+ai-images/
+ai-videos/
