@@ -1,11 +1,11 @@
 # AI Media Studio
 
-AI 生图与生视频是工作区内新增的复合媒体生成插件，包名 **@local/dsh-media**。
+AI 生图与生视频插件（DSH 级服务，装在 `/opt/dsh-plugins/`，不放 workspace），包名 **@local/dsh-media**。
 
 ## 目录结构
 
 ```
-plugins/dsh-media/
+/opt/dsh-plugins/dsh-media/
 ├── package.json          # 包清单（dsh.bundle.patch + dsh.client 配置）
 ├── cordis.patch.yml      # bundle patch：插入插件行
 ├── index.js              # Host 半：ai_image/ai_video 工具 + 设置 HTTP API
@@ -17,6 +17,17 @@ plugins/dsh-media/
 └── docs/
     └── RECIPES.md        # 接力式/分镜式视频编排 recipe
 ```
+
+## 安装
+
+```
+/opt/dsh-plugins/dsh-media      # DSH 级服务，不要放进 workspace
+```
+
+在 DSH 的 Web/Desktop 里：Plugins → Add plugin → 选该目录；或由 agent 调用
+`plugin_manager install_bundle`，target 指向该绝对路径。
+
+插件本体常驻 `/opt`，生成的图片/视频按 `outputDir` 相对**会话 cwd** 解析，产物落在当前项目里，不会写进插件目录。
 
 ## 设置页
 
