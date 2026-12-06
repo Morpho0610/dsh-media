@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
     const NS = 'dshMedia'
     const RPC_ENDPOINT = 'dsh-media/settings'
     /** Bumped whenever the page needs a fresh browser bundle; visible in the footer. */
-    const BUILD = 9
+    const BUILD = 10
     try { console.info('[dsh-media] client bundle loaded, build', BUILD) } catch {}
 
     const CSS = `
@@ -70,28 +70,25 @@ window.__ModuleLoader__.load({
       zh: {
         title: 'AI 生图与生视频',
         cfAccountTitle: 'Cloudflare 账号',
-        cfParamsTitle: '生图参数',
+        cfParamsTitle: '生图',
         agnesTitle: 'Agnes',
-        cloudTitle: '生图（Cloudflare）',
-        cloudHint: 'Workers AI（默认 FLUX.2 [klein]）按文字生成图片，免费且快，输出到工作区目录。',
+        cloudTitle: 'Cloudflare',
         enableImage: '启用 Cloudflare 生图',
         cfToken: 'Cloudflare API Token',
         cfAccount: 'Account ID',
         cfAccountHint: '留空则读取凭据引用 CF_ACCOUNT_ID。',
         model: '模型 id',
         imageDir: '图片输出目录',
-        accountTitle: 'Agnes 账号',
-        accountHint: '生图与生视频共用同一把 API Key（AGNES_API_KEY）；国际站 Base URL 为 https://apihub.agnes-ai.com，国内站为 https://api.agnes-ai.cn。',
         agnesKey: 'Agnes API Key',
         agnesBase: 'Base URL',
-        agnesImageTitle: '生图（Agnes）',
+        agnesImageTitle: '生图',
         agnesImageHint: 'Agnes Image 2.5 Flash：文生图、图生图、多图合成，按 1K-4K 档位与画幅输出。',
         enableAgnesImage: '启用 Agnes 生图',
         agnesImageModel: '默认生图模型',
         agnesImageSize: '默认尺寸档位',
         agnesImageRatio: '默认画幅',
         agnesDir: '图片输出目录',
-        agnesVideoTitle: '生视频（Agnes）',
+        agnesVideoTitle: '生视频',
         agnesVideoHint: 'Agnes Video 2.5：文生视频、首尾帧控制、多模态参考；参考素材只支持公网 URL；flash 仅 720P 且不支持参考视频。',
         enableAgnesVideo: '启用 Agnes 生视频',
         agnesVideoModel: '默认视频模型',
@@ -121,28 +118,25 @@ window.__ModuleLoader__.load({
       en: {
         title: 'AI image & video',
         cfAccountTitle: 'Cloudflare account',
-        cfParamsTitle: 'Image parameters',
+        cfParamsTitle: 'Image',
         agnesTitle: 'Agnes',
-        cloudTitle: 'Image (Cloudflare)',
-        cloudHint: 'Text-to-image through Workers AI (FLUX.2 [klein] by default); fast and free, written into the workspace.',
+        cloudTitle: 'Cloudflare',
         enableImage: 'Enable Cloudflare image generation',
         cfToken: 'Cloudflare API Token',
         cfAccount: 'Account ID',
         cfAccountHint: 'Leave empty to read the CF_ACCOUNT_ID credential reference.',
         model: 'Model id',
         imageDir: 'Image output dir',
-        accountTitle: 'Agnes account',
-        accountHint: 'Image and video share one API key (AGNES_API_KEY). International Base URL: https://apihub.agnes-ai.com; China site: https://api.agnes-ai.cn.',
         agnesKey: 'Agnes API Key',
         agnesBase: 'Base URL',
-        agnesImageTitle: 'Image (Agnes)',
+        agnesImageTitle: 'Image',
         agnesImageHint: 'Agnes Image 2.5 Flash: text-to-image, image-to-image and multi-image composition at 1K-4K tiers and any supported ratio.',
         enableAgnesImage: 'Enable Agnes image generation',
         agnesImageModel: 'Default image model',
         agnesImageSize: 'Default size tier',
         agnesImageRatio: 'Default ratio',
         agnesDir: 'Image output dir',
-        agnesVideoTitle: 'Video (Agnes)',
+        agnesVideoTitle: 'Video',
         agnesVideoHint: 'Agnes Video 2.5: text-to-video, keyframe control and multimodal reference; reference media must be public URLs; flash is 720P-only and rejects reference videos.',
         enableAgnesVideo: 'Enable Agnes video generation',
         agnesVideoModel: 'Default video model',
@@ -396,7 +390,6 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dsh-media-card-head' },
             h('div', null,
               h('h4', { className: 'dsh-media-card-title' }, t('cloudTitle')),
-              h('p', { className: 'dsh-media-card-hint' }, t('cloudHint')),
             ),
             h(Switch, {
               checked: draft.enableImage === true,
@@ -459,7 +452,6 @@ window.__ModuleLoader__.load({
           ),
 
           h('div', { className: 'dsh-media-block' },
-            h(BlockHead, { title: t('accountTitle'), hint: t('accountHint') }),
             h('div', { className: 'dsh-media-rows' },
               h(Row, { label: t('agnesKey') },
                 h(SecretField, {

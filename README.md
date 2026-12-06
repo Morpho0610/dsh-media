@@ -46,10 +46,8 @@ AI 生图与生视频插件（DSH 级服务，装在 `/opt/dsh-plugins/`，不�
 
 注册到 `settings.section`，id=`dsh-media`，order=26。包含四张卡片：
 
-- **生图（Cloudflare）**：开关 + Cloudflare API Token（凭证）、Account ID、模型、输出目录
-- **Agnes 账号**：Agnes API Key（生图与生视频共用，凭证引用 `AGNES_API_KEY`）+ Base URL（国际站 `https://apihub.agnes-ai.com`，国内站 `https://api.agnes-ai.cn`）
-- **生图（Agnes）**：开关 + 默认模型、默认尺寸档位、默认画幅、输出目录
-- **生视频（Agnes）**：开关 + 默认模型、默认分辨率、默认画幅、默认时长、输出目录
+- **Cloudflare**：开关 + Cloudflare 账号（API Key、Account ID）+ 生图参数（模型、输出目录）
+- **Agnes**：账号（API Key + Base URL，国际站 `https://apihub.agnes-ai.com` / 国内站 `https://api.agnes-ai.cn`）、生图（开关 + 默认模型/尺寸档位/画幅/输出目录）、生视频（开关 + 默认模型/分辨率/画幅/时长/输出目录）
 
 密钥字段只显示「已配置 / 未配置」，不回显明文。修改后通过 `/dsh-media/api/settings` 保存，立即生效。
 
