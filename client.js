@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
     const NS = 'dshMedia'
     const RPC_ENDPOINT = 'dsh-media/settings'
     /** Bumped whenever the page needs a fresh browser bundle; visible in the footer. */
-    const BUILD = 8
+    const BUILD = 9
     try { console.info('[dsh-media] client bundle loaded, build', BUILD) } catch {}
 
     const CSS = `
@@ -69,7 +69,9 @@ window.__ModuleLoader__.load({
     const DICT = {
       zh: {
         title: 'AI 生图与生视频',
-        pageHint: '三个工具各自独立开关：关闭后对应工具不会出现在工具列表中。',
+        cfAccountTitle: 'Cloudflare 账号',
+        cfParamsTitle: '生图参数',
+        agnesTitle: 'Agnes',
         cloudTitle: '生图（Cloudflare）',
         cloudHint: 'Workers AI（默认 FLUX.2 [klein]）按文字生成图片，免费且快，输出到工作区目录。',
         enableImage: '启用 Cloudflare 生图',
@@ -118,7 +120,9 @@ window.__ModuleLoader__.load({
       },
       en: {
         title: 'AI image & video',
-        pageHint: 'Three independent tools; turning one off removes it from the tool list.',
+        cfAccountTitle: 'Cloudflare account',
+        cfParamsTitle: 'Image parameters',
+        agnesTitle: 'Agnes',
         cloudTitle: 'Image (Cloudflare)',
         cloudHint: 'Text-to-image through Workers AI (FLUX.2 [klein] by default); fast and free, written into the workspace.',
         enableImage: 'Enable Cloudflare image generation',
@@ -391,22 +395,19 @@ window.__ModuleLoader__.load({
         h('section', { className: 'dsh-media-card' },
           h('div', { className: 'dsh-media-card-head' },
             h('div', null,
-              h('h4', { className: 'dsh-media-card-title' }, t('title')),
-              h('p', { className: 'dsh-media-card-hint' }, t('pageHint')),
+              h('h4', { className: 'dsh-media-card-title' }, t('cloudTitle')),
+              h('p', { className: 'dsh-media-card-hint' }, t('cloudHint')),
             ),
+            h(Switch, {
+              checked: draft.enableImage === true,
+              label: t('enableImage'),
+              disabled: busy,
+              onChange: next => update('enableImage', next),
+            }),
           ),
 
           h('div', { className: 'dsh-media-block' },
-            h(BlockHead, {
-              title: t('cloudTitle'),
-              hint: t('cloudHint'),
-              switch: h(Switch, {
-                checked: draft.enableImage === true,
-                label: t('enableImage'),
-                disabled: busy,
-                onChange: next => update('enableImage', next),
-              }),
-            }),
+            h(BlockHead, { title: t('cfAccountTitle') }),
             h('div', { className: 'dsh-media-rows' },
               h(Row, { label: t('cfToken') },
                 h(SecretField, {
@@ -428,6 +429,12 @@ window.__ModuleLoader__.load({
                   onChange: event => update('accountId', event.target.value),
                 }),
               ),
+            ),
+          ),
+
+          h('div', { className: 'dsh-media-block' },
+            h(BlockHead, { title: t('cfParamsTitle') }),
+            h('div', { className: 'dsh-media-rows' },
               h(TextRow, {
                 label: t('model'),
                 value: draft.model,
@@ -440,6 +447,14 @@ window.__ModuleLoader__.load({
                 placeholder: 'ai-images',
                 onChange: next => update('outputDir', next),
               }),
+            ),
+          ),
+        ),
+
+        h('section', { className: 'dsh-media-card' },
+          h('div', { className: 'dsh-media-card-head' },
+            h('div', null,
+              h('h4', { className: 'dsh-media-card-title' }, t('agnesTitle')),
             ),
           ),
 
