@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
     const NS = 'dshMedia'
     const RPC_ENDPOINT = 'dsh-media/settings'
     /** Bumped whenever the page needs a fresh browser bundle; visible in the footer. */
-    const BUILD = 7
+    const BUILD = 8
     try { console.info('[dsh-media] client bundle loaded, build', BUILD) } catch {}
 
     const CSS = `
@@ -35,10 +35,10 @@ window.__ModuleLoader__.load({
       .dsh-media-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
       .dsh-media-row-label{flex:0 0 128px;font-size:12px;color:var(--dsw-alias-label-secondary)}
       .dsh-media-row-control{flex:1 1 200px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
-      .dsh-media-input,.dsh-media-select{min-width:0;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:6px 10px;font-size:13px;outline:none;transition:border-color .12s ease}
+      .dsh-media-input,.dsh-media-select{box-sizing:border-box;min-width:0;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:6px 10px;font-size:13px;outline:none;transition:border-color .12s ease}
       .dsh-media-input{flex:0 1 220px;max-width:220px}
       .dsh-media-dropdown{position:relative;flex:0 0 220px;max-width:220px}
-      .dsh-media-dropdown-trigger{width:100%;max-width:none;display:flex;align-items:center;justify-content:space-between;gap:6px;text-align:left;cursor:pointer}
+      .dsh-media-dropdown-trigger{box-sizing:border-box;width:100%;max-width:none;display:flex;align-items:center;justify-content:space-between;gap:6px;text-align:left;cursor:pointer}
       .dsh-media-dropdown-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .dsh-media-dropdown-caret{flex:none;color:var(--dsw-alias-label-secondary);font-size:11px}
       .dsh-media-dropdown-menu{position:absolute;z-index:30;top:calc(100% + 4px);left:0;width:100%;max-height:264px;overflow:auto;margin:0;padding:4px;list-style:none;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;box-shadow:0 10px 28px rgba(0,0,0,.18)}
@@ -69,6 +69,7 @@ window.__ModuleLoader__.load({
     const DICT = {
       zh: {
         title: 'AI 生图与生视频',
+        pageHint: '三个工具各自独立开关：关闭后对应工具不会出现在工具列表中。',
         cloudTitle: '生图（Cloudflare）',
         cloudHint: 'Workers AI（默认 FLUX.2 [klein]）按文字生成图片，免费且快，输出到工作区目录。',
         enableImage: '启用 Cloudflare 生图',
@@ -77,8 +78,8 @@ window.__ModuleLoader__.load({
         cfAccountHint: '留空则读取凭据引用 CF_ACCOUNT_ID。',
         model: '模型 id',
         imageDir: '图片输出目录',
-        agnesTitle: 'Agnes',
-        agnesHint: '生图与生视频共用同一把 API Key（AGNES_API_KEY）；国际站 Base URL 为 https://apihub.agnes-ai.com，国内站为 https://api.agnes-ai.cn。',
+        accountTitle: 'Agnes 账号',
+        accountHint: '生图与生视频共用同一把 API Key（AGNES_API_KEY）；国际站 Base URL 为 https://apihub.agnes-ai.com，国内站为 https://api.agnes-ai.cn。',
         agnesKey: 'Agnes API Key',
         agnesBase: 'Base URL',
         agnesImageTitle: '生图（Agnes）',
@@ -117,6 +118,7 @@ window.__ModuleLoader__.load({
       },
       en: {
         title: 'AI image & video',
+        pageHint: 'Three independent tools; turning one off removes it from the tool list.',
         cloudTitle: 'Image (Cloudflare)',
         cloudHint: 'Text-to-image through Workers AI (FLUX.2 [klein] by default); fast and free, written into the workspace.',
         enableImage: 'Enable Cloudflare image generation',
@@ -125,8 +127,8 @@ window.__ModuleLoader__.load({
         cfAccountHint: 'Leave empty to read the CF_ACCOUNT_ID credential reference.',
         model: 'Model id',
         imageDir: 'Image output dir',
-        agnesTitle: 'Agnes',
-        agnesHint: 'Image and video share one API key (AGNES_API_KEY). International Base URL: https://apihub.agnes-ai.com; China site: https://api.agnes-ai.cn.',
+        accountTitle: 'Agnes account',
+        accountHint: 'Image and video share one API key (AGNES_API_KEY). International Base URL: https://apihub.agnes-ai.com; China site: https://api.agnes-ai.cn.',
         agnesKey: 'Agnes API Key',
         agnesBase: 'Base URL',
         agnesImageTitle: 'Image (Agnes)',
@@ -305,22 +307,14 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** A capability card: title, hint, switch, and its settings rows. */
-    function CapabilityCard(props) {
-      return h('section', { className: 'dsh-media-card' },
-        h('div', { className: 'dsh-media-card-head' },
-          h('div', null,
-            h('h4', { className: 'dsh-media-card-title' }, props.title),
-            h('p', { className: 'dsh-media-card-hint' }, props.hint),
-          ),
-          h(Switch, {
-            checked: props.enabled === true,
-            label: props.switchLabel,
-            disabled: props.busy,
-            onChange: props.onToggle,
-          }),
+    /** One section inside the settings card: title, hint, an optional switch, and rows. */
+    function BlockHead(props) {
+      return h('div', { className: 'dsh-media-block-head' },
+        h('div', null,
+          h('p', { className: 'dsh-media-block-title' }, props.title),
+          props.hint === undefined ? null : h('p', { className: 'dsh-media-card-hint' }, props.hint),
         ),
-        props.children === undefined ? null : h('div', { className: 'dsh-media-rows' }, props.children),
+        props.switch === undefined ? null : props.switch,
       )
     }
 
@@ -394,86 +388,93 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'dsh-media-page', 'data-dsh-media': 'page' },
         h('style', null, CSS),
 
-        h(CapabilityCard, {
-          title: t('cloudTitle'),
-          hint: t('cloudHint'),
-          enabled: draft.enableImage === true,
-          switchLabel: t('enableImage'),
-          busy,
-          onToggle: next => update('enableImage', next),
-        },
-          h(Row, { label: t('cfToken') },
-            h(SecretField, {
-              t,
-              label: t('cfToken'),
-              value: props.cfToken,
-              configured: credentials.CF_API_TOKEN?.configured === true,
-              onChange: props.onCfToken,
-            }),
-          ),
-          h(Row, { label: t('cfAccount') },
-            h('input', {
-              className: 'dsh-media-input',
-              type: 'text',
-              value: draft.accountId ?? '',
-              placeholder: 'CF_ACCOUNT_ID',
-              spellCheck: false,
-              'aria-label': t('cfAccount'),
-              onChange: event => update('accountId', event.target.value),
-            }),
-          ),
-          h(TextRow, {
-            label: t('model'),
-            value: draft.model,
-            placeholder: '@cf/black-forest-labs/flux-2-klein-4b',
-            onChange: next => update('model', next),
-          }),
-          h(TextRow, {
-            label: t('imageDir'),
-            value: draft.outputDir,
-            placeholder: 'ai-images',
-            onChange: next => update('outputDir', next),
-          }),
-        ),
-
         h('section', { className: 'dsh-media-card' },
           h('div', { className: 'dsh-media-card-head' },
             h('div', null,
-              h('h4', { className: 'dsh-media-card-title' }, t('agnesTitle')),
-              h('p', { className: 'dsh-media-card-hint' }, t('agnesHint')),
+              h('h4', { className: 'dsh-media-card-title' }, t('title')),
+              h('p', { className: 'dsh-media-card-hint' }, t('pageHint')),
             ),
-          ),
-          h('div', { className: 'dsh-media-rows' },
-            h(Row, { label: t('agnesKey') },
-              h(SecretField, {
-                t,
-                label: t('agnesKey'),
-                value: props.agnesKey,
-                configured: credentials.AGNES_API_KEY?.configured === true,
-                onChange: props.onAgnesKey,
-              }),
-            ),
-            h(TextRow, {
-              label: t('agnesBase'),
-              value: draft.agnesBaseUrl,
-              placeholder: 'https://apihub.agnes-ai.com',
-              onChange: next => update('agnesBaseUrl', next),
-            }),
           ),
 
           h('div', { className: 'dsh-media-block' },
-            h('div', { className: 'dsh-media-block-head' },
-              h('div', null,
-                h('p', { className: 'dsh-media-block-title' }, t('agnesImageTitle')),
-                h('p', { className: 'dsh-media-card-hint' }, t('agnesImageHint')),
+            h(BlockHead, {
+              title: t('cloudTitle'),
+              hint: t('cloudHint'),
+              switch: h(Switch, {
+                checked: draft.enableImage === true,
+                label: t('enableImage'),
+                disabled: busy,
+                onChange: next => update('enableImage', next),
+              }),
+            }),
+            h('div', { className: 'dsh-media-rows' },
+              h(Row, { label: t('cfToken') },
+                h(SecretField, {
+                  t,
+                  label: t('cfToken'),
+                  value: props.cfToken,
+                  configured: credentials.CF_API_TOKEN?.configured === true,
+                  onChange: props.onCfToken,
+                }),
               ),
-              h(Switch, {
+              h(Row, { label: t('cfAccount') },
+                h('input', {
+                  className: 'dsh-media-input',
+                  type: 'text',
+                  value: draft.accountId ?? '',
+                  placeholder: 'CF_ACCOUNT_ID',
+                  spellCheck: false,
+                  'aria-label': t('cfAccount'),
+                  onChange: event => update('accountId', event.target.value),
+                }),
+              ),
+              h(TextRow, {
+                label: t('model'),
+                value: draft.model,
+                placeholder: '@cf/black-forest-labs/flux-2-klein-4b',
+                onChange: next => update('model', next),
+              }),
+              h(TextRow, {
+                label: t('imageDir'),
+                value: draft.outputDir,
+                placeholder: 'ai-images',
+                onChange: next => update('outputDir', next),
+              }),
+            ),
+          ),
+
+          h('div', { className: 'dsh-media-block' },
+            h(BlockHead, { title: t('accountTitle'), hint: t('accountHint') }),
+            h('div', { className: 'dsh-media-rows' },
+              h(Row, { label: t('agnesKey') },
+                h(SecretField, {
+                  t,
+                  label: t('agnesKey'),
+                  value: props.agnesKey,
+                  configured: credentials.AGNES_API_KEY?.configured === true,
+                  onChange: props.onAgnesKey,
+                }),
+              ),
+              h(TextRow, {
+                label: t('agnesBase'),
+                value: draft.agnesBaseUrl,
+                placeholder: 'https://apihub.agnes-ai.com',
+                onChange: next => update('agnesBaseUrl', next),
+              }),
+            ),
+          ),
+
+          h('div', { className: 'dsh-media-block' },
+            h(BlockHead, {
+              title: t('agnesImageTitle'),
+              hint: t('agnesImageHint'),
+              switch: h(Switch, {
                 checked: draft.enableAgnesImage === true,
                 label: t('enableAgnesImage'),
                 disabled: busy,
                 onChange: next => update('enableAgnesImage', next),
               }),
-            ),
+            }),
             h('div', { className: 'dsh-media-rows' },
               h(SelectRow, {
                 label: t('agnesImageModel'),
@@ -503,18 +504,16 @@ window.__ModuleLoader__.load({
           ),
 
           h('div', { className: 'dsh-media-block' },
-            h('div', { className: 'dsh-media-block-head' },
-              h('div', null,
-                h('p', { className: 'dsh-media-block-title' }, t('agnesVideoTitle')),
-                h('p', { className: 'dsh-media-card-hint' }, t('agnesVideoHint')),
-              ),
-              h(Switch, {
+            h(BlockHead, {
+              title: t('agnesVideoTitle'),
+              hint: t('agnesVideoHint'),
+              switch: h(Switch, {
                 checked: draft.enableAgnesVideo === true,
                 label: t('enableAgnesVideo'),
                 disabled: busy,
                 onChange: next => update('enableAgnesVideo', next),
               }),
-            ),
+            }),
             h('div', { className: 'dsh-media-rows' },
               h(SelectRow, {
                 label: t('agnesVideoModel'),
