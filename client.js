@@ -18,11 +18,11 @@ window.__ModuleLoader__.load({
     const NS = 'dshMedia'
     const RPC_ENDPOINT = 'dsh-media/settings'
     /** Bumped whenever the page needs a fresh browser bundle; visible in the footer. */
-    const BUILD = 11
+    const BUILD = 12
     try { console.info('[dsh-media] client bundle loaded, build', BUILD) } catch {}
 
     const CSS = `
-      .dsh-media-page{display:flex;flex-direction:column;gap:18px;padding:4px 0;font-size:13px;color:var(--dsw-alias-label-primary)}
+      .dsh-media-page{font-family:"Source Han Sans SC","Source Han Sans CN","Source Han Sans","Noto Sans CJK SC","Noto Sans SC","思源黑体","PingFang SC","Microsoft YaHei",var(--dsw-font-family, sans-serif),sans-serif;display:flex;flex-direction:column;gap:18px;padding:4px 0;font-size:13px;color:var(--dsw-alias-label-primary)}
       .dsh-media-card{border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1);padding:14px 16px;display:flex;flex-direction:column;gap:12px}
       .dsh-media-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
       .dsh-media-card-title{font-size:13px;font-weight:600;margin:0}
@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
       .dsh-media-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
       .dsh-media-row-label{flex:0 0 128px;font-size:12px;color:var(--dsw-alias-label-secondary)}
       .dsh-media-row-control{flex:1 1 200px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
-      .dsh-media-input,.dsh-media-select{box-sizing:border-box;min-width:0;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:6px 10px;font-size:13px;outline:none;transition:border-color .12s ease}
+      .dsh-media-input,.dsh-media-select{font-family:inherit;box-sizing:border-box;min-width:0;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:6px 10px;font-size:13px;outline:none;transition:border-color .12s ease}
       .dsh-media-input{flex:0 1 220px;max-width:220px}
       .dsh-media-dropdown{position:relative;flex:0 0 220px;max-width:220px}
       .dsh-media-dropdown-trigger{box-sizing:border-box;width:100%;max-width:none;display:flex;align-items:center;justify-content:space-between;gap:6px;text-align:left;cursor:pointer}
@@ -52,7 +52,7 @@ window.__ModuleLoader__.load({
       .dsh-media-status.off{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}
       .dsh-media-note{font-size:12px;color:var(--dsw-alias-label-secondary);line-height:1.6;margin:0}
       .dsh-media-footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-      .dsh-media-btn{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:6px 14px;font-size:13px;cursor:pointer}
+      .dsh-media-btn{font-family:inherit;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:6px 14px;font-size:13px;cursor:pointer}
       .dsh-media-btn.primary{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:#fff;font-weight:600}
       .dsh-media-btn:disabled{opacity:.5;cursor:default}
       .dsh-media-notice{font-size:12px;line-height:1.5}
@@ -69,10 +69,10 @@ window.__ModuleLoader__.load({
     const DICT = {
       zh: {
         title: 'AI 生图与生视频',
-        cfAccountTitle: 'Cloudflare 账号',
+        cfAccountTitle: '账号',
         cfParamsTitle: '生图',
         cfParamsHint: 'Workers AI（默认 FLUX.2 [klein]）文生图，输出到工作区。',
-        agnesAccountTitle: 'Agnes 账号',
+        agnesAccountTitle: '账号',
         agnesTitle: 'Agnes',
         cloudTitle: 'Cloudflare',
         enableImage: '启用 Cloudflare 生图',
@@ -119,10 +119,10 @@ window.__ModuleLoader__.load({
       },
       en: {
         title: 'AI image & video',
-        cfAccountTitle: 'Cloudflare account',
+        cfAccountTitle: 'Account',
         cfParamsTitle: 'Image',
         cfParamsHint: 'Text-to-image through Workers AI (FLUX.2 [klein] by default), written into the workspace.',
-        agnesAccountTitle: 'Agnes account',
+        agnesAccountTitle: 'Account',
         agnesTitle: 'Agnes',
         cloudTitle: 'Cloudflare',
         enableImage: 'Enable Cloudflare image generation',
