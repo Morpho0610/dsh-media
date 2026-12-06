@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
     const NS = 'dshMedia'
     const RPC_ENDPOINT = 'dsh-media/settings'
     /** Bumped whenever the page needs a fresh browser bundle; visible in the footer. */
-    const BUILD = 14
+    const BUILD = 15
     try { console.info('[dsh-media] client bundle loaded, build', BUILD) } catch {}
 
     const CSS = `
@@ -102,7 +102,6 @@ window.__ModuleLoader__.load({
         notConfigured: '未配置',
         secretPlaceholderConfigured: '已配置，输入新值以覆盖',
         secretPlaceholderEmpty: '粘贴密钥后保存',
-        credentialsNote: '密钥只按引用名存入 DSH 凭据库（CF_API_TOKEN / CF_ACCOUNT_ID / AGNES_API_KEY），本页不会回显明文，也不会写进配置文件。',
         save: '保存',
         saving: '保存中…',
         saved: '已保存，立即生效',
@@ -152,7 +151,6 @@ window.__ModuleLoader__.load({
         notConfigured: 'Not configured',
         secretPlaceholderConfigured: 'Configured — type a new value to overwrite',
         secretPlaceholderEmpty: 'Paste the key, then save',
-        credentialsNote: 'Keys are stored in the DSH credential store under their reference names (CF_API_TOKEN / CF_ACCOUNT_ID / AGNES_API_KEY). This page never echoes them and never writes them to configuration.',
         save: 'Save',
         saving: 'Saving…',
         saved: 'Saved; effective immediately',
@@ -567,7 +565,6 @@ window.__ModuleLoader__.load({
           ),
         ),
 
-        h('p', { className: 'dsh-media-note' }, t('credentialsNote')),
         h('div', { className: 'dsh-media-footer' },
           h('button', {
             type: 'button',
