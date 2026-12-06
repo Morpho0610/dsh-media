@@ -18,19 +18,19 @@ window.__ModuleLoader__.load({
     const NS = 'dshMedia'
     const RPC_ENDPOINT = 'dsh-media/settings'
     /** Bumped whenever the page needs a fresh browser bundle; visible in the footer. */
-    const BUILD = 12
+    const BUILD = 13
     try { console.info('[dsh-media] client bundle loaded, build', BUILD) } catch {}
 
     const CSS = `
       .dsh-media-page{font-family:"Source Han Sans SC","Source Han Sans CN","Source Han Sans","Noto Sans CJK SC","Noto Sans SC","思源黑体","PingFang SC","Microsoft YaHei",var(--dsw-font-family, sans-serif),sans-serif;display:flex;flex-direction:column;gap:18px;padding:4px 0;font-size:13px;color:var(--dsw-alias-label-primary)}
       .dsh-media-card{border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1);padding:14px 16px;display:flex;flex-direction:column;gap:12px}
       .dsh-media-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
-      .dsh-media-card-title{font-size:13px;font-weight:600;margin:0}
+      .dsh-media-card-title{font-size:16px;font-weight:600;margin:0}
       .dsh-media-card-hint{margin:2px 0 0;font-size:12px;color:var(--dsw-alias-label-secondary);line-height:1.5}
       .dsh-media-rows{display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--dsw-alias-border-l1);padding-top:12px}
       .dsh-media-block{display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--dsw-alias-border-l1);padding-top:12px}
       .dsh-media-block-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
-      .dsh-media-block-title{font-size:12px;font-weight:600;margin:0}
+      .dsh-media-block-title{font-size:13px;font-weight:600;margin:0}
       .dsh-media-block .dsh-media-rows{border-top:none;padding-top:0}
       .dsh-media-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
       .dsh-media-row-label{flex:0 0 128px;font-size:12px;color:var(--dsw-alias-label-secondary)}
