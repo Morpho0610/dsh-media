@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
     const NS = 'dshMedia'
     const RPC_ENDPOINT = 'dsh-media/settings'
     /** Bumped whenever the page needs a fresh browser bundle; visible in the footer. */
-    const BUILD = 10
+    const BUILD = 11
     try { console.info('[dsh-media] client bundle loaded, build', BUILD) } catch {}
 
     const CSS = `
@@ -71,6 +71,8 @@ window.__ModuleLoader__.load({
         title: 'AI 生图与生视频',
         cfAccountTitle: 'Cloudflare 账号',
         cfParamsTitle: '生图',
+        cfParamsHint: 'Workers AI（默认 FLUX.2 [klein]）文生图，输出到工作区。',
+        agnesAccountTitle: 'Agnes 账号',
         agnesTitle: 'Agnes',
         cloudTitle: 'Cloudflare',
         enableImage: '启用 Cloudflare 生图',
@@ -119,6 +121,8 @@ window.__ModuleLoader__.load({
         title: 'AI image & video',
         cfAccountTitle: 'Cloudflare account',
         cfParamsTitle: 'Image',
+        cfParamsHint: 'Text-to-image through Workers AI (FLUX.2 [klein] by default), written into the workspace.',
+        agnesAccountTitle: 'Agnes account',
         agnesTitle: 'Agnes',
         cloudTitle: 'Cloudflare',
         enableImage: 'Enable Cloudflare image generation',
@@ -426,7 +430,7 @@ window.__ModuleLoader__.load({
           ),
 
           h('div', { className: 'dsh-media-block' },
-            h(BlockHead, { title: t('cfParamsTitle') }),
+            h(BlockHead, { title: t('cfParamsTitle'), hint: t('cfParamsHint') }),
             h('div', { className: 'dsh-media-rows' },
               h(TextRow, {
                 label: t('model'),
@@ -452,6 +456,7 @@ window.__ModuleLoader__.load({
           ),
 
           h('div', { className: 'dsh-media-block' },
+            h(BlockHead, { title: t('agnesAccountTitle') }),
             h('div', { className: 'dsh-media-rows' },
               h(Row, { label: t('agnesKey') },
                 h(SecretField, {
