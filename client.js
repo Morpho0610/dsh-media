@@ -1,5 +1,5 @@
 /**
- * Browser half of the AI media plugin: the "AI 生图与生视频" settings page.
+ * Browser half of the AI media plugin: the "AI视觉创作助手" settings page.
  *
  * Registers one `settings.section` entry (id `dsh-media`) that renders three capability
  * switches — Cloudflare image, Agnes image, Agnes video — plus the shared Agnes API key.
@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
     const NS = 'dshMedia'
     const RPC_ENDPOINT = 'dsh-media/settings'
     /** Bumped whenever the page needs a fresh browser bundle; visible in the footer. */
-    const BUILD = 15
+    const BUILD = 16
     try { console.info('[dsh-media] client bundle loaded, build', BUILD) } catch {}
 
     const CSS = `
@@ -68,7 +68,7 @@ window.__ModuleLoader__.load({
 
     const DICT = {
       zh: {
-        title: 'AI 生图与生视频',
+        title: 'AI视觉创作助手',
         cfAccountTitle: '账号',
         cfParamsTitle: '生图',
         cfParamsHint: 'Workers AI（默认 FLUX.2 [klein]）文生图，输出到工作区。',

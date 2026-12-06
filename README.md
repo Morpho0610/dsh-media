@@ -1,6 +1,6 @@
 # AI Media Studio
 
-AI 生图与生视频插件（DSH 级服务，装在 `/opt/dsh-plugins/`，不放 workspace），包名 **@local/dsh-media**。
+AI视觉创作助手插件（DSH 级服务，装在 `/opt/dsh-plugins/`，不放 workspace），包名 **@local/dsh-media**。
 
 三个工具：
 

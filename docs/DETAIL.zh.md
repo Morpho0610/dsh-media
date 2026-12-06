@@ -1,1 +1,1 @@
-![AI 生图与生视频设置页](preview.svg)
+![AI视觉创作助手设置页](preview.svg)

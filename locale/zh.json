@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "AI 生图与生视频",
+    "title": "AI视觉创作助手",
     "description": "生图支持 Cloudflare Workers AI（默认 FLUX.2 [klein]）与 Agnes Image 2.5 Flash（文生图 / 图生图 / 多图合成），生视频使用 Agnes Video 2.5（文生视频 / 首尾帧 / 多模态参考）。设置页三个开关独立控制 ai_image / agnes_image / agnes_video；密钥仅按引用名（CF_API_TOKEN / CF_ACCOUNT_ID / AGNES_API_KEY）存入凭据库，本页绝不回显明文。修改后立即生效，无需重启。",
     "detail": "docs/DETAIL.zh.md"
   },
