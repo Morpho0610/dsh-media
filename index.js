@@ -1,27 +1,26 @@
 /**
- * AI media toolkit: text-to-image (Cloudflare Workers AI) and async video generation
- * (Zhipu CogVideoX) with a browser settings page.
+ * AI media toolkit: text-to-image through Cloudflare Workers AI (`ai_image`), Agnes image
+ * generation/editing (`agnes_image`), and asynchronous Agnes video generation (`agnes_video`),
+ * with a browser settings page.
  *
  * Settings live in `<DSH_HOME>/integrations/dsh-media/settings.json` so a browser save takes
  * effect without reloading the plugin. Secret values never enter that file: the browser writes
  * them through `ctx.credentials` under reference names, and every response carries only
  * presence metadata from `credentials.describe()`.
  *
- * The two capabilities are gated per model step with `tools.register(..., { when })`, so
- * turning a switch off removes the tool from the agent's tool list instead of failing at call
- * time.
+ * Every capability is gated per model step with `tools.register(..., { when })`, so turning a
+ * switch off removes the tool from the agent's tool list instead of failing at call time.
  * @module @local/dsh-media
  */
-import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { createWriteStream } from 'node:fs'
 import { readFileSync, statSync } from 'node:fs'
 import { chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { promisify } from 'node:util'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { Readable, Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-
-const run = promisify(execFile)
 
 const name = 'tool-media'
 const inject = ['tools', 'connection']
@@ -31,48 +30,74 @@ const EDGE_MIN = 256
 const EDGE_MAX = 1920
 const PROMPT_MAX = 2048
 
-/** Zhipu CogVideoX limits verified against the official OpenAPI. */
-const VIDEO_PROMPT_MAX = 512
-const VIDEO_IMAGE_MAX_BYTES = 5 * 1024 * 1024
-const VIDEO_POLL_INTERVAL_MS = 5000
-const VIDEO_POLL_TIMEOUT_MS = 600000
+/** Agnes API limits, from the official quickstart and model pages. */
+const AGNES_PROMPT_MAX = 512
+const AGNES_IMAGE_REF_MAX_BYTES = 15 * 1024 * 1024
+const AGNES_IMAGE_DOWNLOAD_MAX_BYTES = 64 * 1024 * 1024
+const AGNES_VIDEO_DOWNLOAD_MAX_BYTES = 512 * 1024 * 1024
+const AGNES_POLL_INTERVAL_MS = 2000
+/** One video tool call: submit, poll, download. Video generation is genuinely slow. */
+const AGNES_POLL_TIMEOUT_MS = 20 * 60 * 1000
+const AGNES_VIDEO_TOOL_TIMEOUT_MS = 22 * 60 * 1000
 
-/** One image request: multi-megabyte base64 upload plus distilled 4-step inference. */
+/** One Cloudflare image request: multi-megabyte base64 upload plus distilled 4-step inference. */
 const IMAGE_REQUEST_TIMEOUT_MS = 120000
-/** One video tool call: submit, poll, download, and (for composed modes) ffmpeg assembly. */
-const VIDEO_TOOL_TIMEOUT_MS = 900000
+/** One Agnes image request: generation plus a result download. */
+const AGNES_IMAGE_TIMEOUT_MS = 180000
 
 const IMAGE_MODEL_PATTERN = /^@[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
+const AGNES_MODEL_PATTERN = /^[A-Za-z0-9._-]+$/
 const SIZE_PATTERN = /^\d{3,4}x\d{3,4}$/
 
+/** Agnes output size tiers and aspect ratios, exactly as documented. */
+const AGNES_IMAGE_SIZES = ['1K', '2K', '3K', '4K']
+const AGNES_IMAGE_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16', '2:3', '3:2', '21:9']
+const AGNES_VIDEO_SIZES = ['720P', '1080P', '1K', '2K']
+const AGNES_VIDEO_RATIOS = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16']
+const AGNES_VIDEO_MODES = ['text', 'keyframe', 'reference']
+
+/** International-site host; the settings page may switch to the China site. */
+const DEFAULT_AGNES_BASE = 'https://apihub.agnes-ai.com'
 /**
- * Zhipu OpenAPI base. `DSH_MEDIA_ZHIPU_BASE_URL` exists only so an offline harness can point the
- * pipeline at a local mock; production leaves it unset.
+ * `DSH_MEDIA_AGNES_BASE_URL` exists only so an offline harness can point the pipeline at a
+ * local mock; production leaves it unset and reads the Base URL from the settings page.
  */
-const ZHIPU_BASE = (typeof process.env.DSH_MEDIA_ZHIPU_BASE_URL === 'string' && process.env.DSH_MEDIA_ZHIPU_BASE_URL.trim() !== '')
-  ? process.env.DSH_MEDIA_ZHIPU_BASE_URL.trim().replace(/\/+$/, '')
-  : 'https://open.bigmodel.cn/api/paas/v4'
+const AGNES_ENV_BASE = (typeof process.env.DSH_MEDIA_AGNES_BASE_URL === 'string' && process.env.DSH_MEDIA_AGNES_BASE_URL.trim() !== '')
+  ? process.env.DSH_MEDIA_AGNES_BASE_URL.trim().replace(/\/+$/, '')
+  : undefined
+/** A mock base URL is the only case where plain HTTP to a private host is allowed. */
+const AGNES_MOCK = AGNES_ENV_BASE !== undefined
 
 const DEFAULTS = {
   enableImage: true,
-  enableVideo: true,
+  enableAgnesImage: true,
+  enableAgnesVideo: true,
   apiKeyEnv: 'CF_API_TOKEN',
   accountIdEnv: 'CF_ACCOUNT_ID',
   accountId: '',
   model: '@cf/black-forest-labs/flux-2-klein-4b',
   outputDir: 'ai-images',
-  zhipuRef: 'ZHIPU_API_KEY',
-  videoModel: 'cogvideox-flash',
-  videoSize: '1280x960',
-  videoDuration: 5,
-  videoOutputDir: 'ai-videos',
+  agnesBaseUrl: DEFAULT_AGNES_BASE,
+  agnesImageModel: 'agnes-image-2.5-flash',
+  agnesImageSize: '1K',
+  agnesImageRatio: '1:1',
+  agnesOutputDir: 'agnes-images',
+  agnesVideoModel: 'agnes-video-2.5',
+  agnesVideoSize: '720P',
+  agnesVideoAspect: '16:9',
+  agnesVideoDuration: 5,
+  agnesVideoOutputDir: 'agnes-videos',
 }
 
 /** Text fields the settings page may patch; every one is non-secret. */
 const TEXT_FIELDS = [
   'apiKeyEnv', 'accountIdEnv', 'accountId', 'model', 'outputDir',
-  'zhipuRef', 'videoModel', 'videoSize', 'videoOutputDir',
+  'agnesBaseUrl', 'agnesImageModel', 'agnesImageSize', 'agnesImageRatio', 'agnesOutputDir',
+  'agnesVideoModel', 'agnesVideoSize', 'agnesVideoAspect', 'agnesVideoOutputDir',
 ]
+
+/** Boolean switches the settings page may patch. */
+const BOOLEAN_FIELDS = ['enableImage', 'enableAgnesImage', 'enableAgnesVideo']
 
 /**
  * Harness home directory, matching the host's own default resolution.
@@ -123,10 +148,12 @@ function mergeSettings(raw) {
     const value = raw[field]
     if (typeof value === 'string' && value.trim() !== '') out[field] = value.trim()
   }
-  for (const field of ['enableImage', 'enableVideo']) {
+  for (const field of BOOLEAN_FIELDS) {
     if (typeof raw[field] === 'boolean') out[field] = raw[field]
   }
-  if (Number.isInteger(raw.videoDuration) && raw.videoDuration > 0) out.videoDuration = raw.videoDuration
+  if (Number.isInteger(raw.agnesVideoDuration) && raw.agnesVideoDuration >= 4 && raw.agnesVideoDuration <= 12) {
+    out.agnesVideoDuration = raw.agnesVideoDuration
+  }
   return out
 }
 
@@ -143,7 +170,7 @@ async function saveSettings(patch) {
   const temporary = `${path}.${randomBytes(3).toString('hex')}.tmp`
   await writeFile(temporary, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
   await rename(temporary, path)
-  // Non-secret, but it names the Cloudflare account and output layout: keep it owner-only.
+  // Non-secret, but it names provider models and output layout: keep it owner-only.
   await chmod(path, 0o600)
   const info = await stat(path)
   cache.mtimeMs = info.mtimeMs
@@ -234,8 +261,37 @@ function outputDirOf(base, configured) {
 }
 
 /**
+ * Resolve the Agnes host: the harness override wins, otherwise the configured Base URL.
+ * @param settings - resolved settings.
+ * @returns the base URL without a trailing slash.
+ */
+function agnesBaseOf(settings) {
+  return AGNES_ENV_BASE ?? normalizeBaseUrl(settings.agnesBaseUrl)
+}
+
+/**
+ * Validate and normalize a configured Base URL.
+ * @param raw - settings value.
+ * @returns the base URL without a trailing slash.
+ */
+function normalizeBaseUrl(raw) {
+  const value = typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : ''
+  if (value === '') return DEFAULT_AGNES_BASE
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    throw new Error(`Agnes Base URL 不合法：${JSON.stringify(raw)}`)
+  }
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && AGNES_MOCK)) {
+    throw new Error('Agnes Base URL 必须使用 HTTPS')
+  }
+  return value
+}
+
+/**
  * Build a filesystem-safe, chronologically sorting file name.
- * @param prefix - leading token, e.g. `ai` or `ai-video`.
+ * @param prefix - leading token, e.g. `ai` or `agnes-video`.
  * @param extension - file extension without the dot.
  * @returns the file name.
  */
@@ -283,6 +339,8 @@ function gcd(a, b) {
   }
   return x === 0 ? 1 : x
 }
+
+/* --------------------------------------------------------- Cloudflare image ---- */
 
 /**
  * Run one Workers AI image request.
@@ -338,112 +396,14 @@ async function generateImage(endpoint, token, fields, signal) {
   return Buffer.from(base64.replace(/^data:[^;,]+;base64,/, ''), 'base64')
 }
 
-/* ------------------------------------------------------------------ video ---- */
+/* --------------------------------------------------------------- shared ---- */
 
 /**
- * Encode a local image as a data URI for `image_url`.
- * @param path - absolute image path.
- * @returns the data URI.
+ * The cancellation error every long stage raises.
+ * @returns a fresh error.
  */
-async function imageDataUri(path) {
-  const info = await stat(path)
-  if (info.size > VIDEO_IMAGE_MAX_BYTES) {
-    throw new Error(`参考图 ${path} 为 ${(info.size / 1024 / 1024).toFixed(1)} MB，超过智谱 5 MB 上限`)
-  }
-  const bytes = await readFile(path)
-  const extension = imageExtension(bytes)
-  if (extension === undefined) throw new Error(`参考图 ${path} 不是可识别的 JPEG/PNG/WebP`)
-  const mime = extension === 'jpg' ? 'image/jpeg' : `image/${extension}`
-  return `data:${mime};base64,${bytes.toString('base64')}`
-}
-
-/**
- * One Zhipu OpenAPI call.
- * @param path - path below the API base.
- * @param key - API key (never logged).
- * @param init - request overrides.
- * @returns the parsed JSON body.
- */
-async function zhipuRequest(path, key, init, signal) {
-  let response
-  try {
-    response = await fetch(`${ZHIPU_BASE}${path}`, {
-      ...init,
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json' },
-      signal,
-    })
-  } catch (error) {
-    if (signal.aborted) throw cancelledError()
-    const cause = error?.cause?.code ?? error?.cause?.message
-    throw new Error(`无法连接智谱开放平台：${cause ?? error.message}`)
-  }
-
-  const text = await response.text()
-  let payload
-  try {
-    payload = text === '' ? {} : JSON.parse(text)
-  } catch {
-    throw new Error(`智谱接口返回的不是 JSON（HTTP ${response.status}）`)
-  }
-
-  if (response.status === 401 || response.status === 403) {
-    throw new Error(`智谱拒绝了 API Key（HTTP ${response.status}）：请确认 Key 有效且已开通 CogVideoX 权限`)
-  }
-  if (!response.ok) {
-    const message = payload?.error?.message ?? payload?.message ?? `HTTP ${response.status}`
-    throw new Error(`智谱接口失败：${message}`)
-  }
-  return payload
-}
-
-/** The cancellation error every long stage raises. */
 function cancelledError() {
-  return new Error('视频生成已取消（远端任务无法撤销，会按其自身超时结束）')
-}
-
-/**
- * Submit one video generation task.
- * @param key - Zhipu API key.
- * @param body - model, prompt, size, fps, watermark, and optional image_url.
- * @param signal - caller cancellation.
- * @returns the task id.
- */
-async function submitVideo(key, body, signal) {
-  const payload = await zhipuRequest('/videos/generations', key, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  }, signal)
-  const id = payload?.id
-  if (typeof id !== 'string' || id === '') throw new Error('智谱没有返回任务 id')
-  return id
-}
-
-/**
- * Poll one task until it settles, honoring caller cancellation and the polling deadline.
- * @param key - Zhipu API key.
- * @param id - task id.
- * @param signal - cancellation signal (already fused with the deadline).
- * @returns the first video result entry.
- */
-async function pollVideo(key, id, signal) {
-  for (;;) {
-    if (signal.aborted) throw cancelledError()
-    await sleep(VIDEO_POLL_INTERVAL_MS, signal)
-    const result = await zhipuRequest(`/async-result/${encodeURIComponent(id)}`, key, { method: 'GET' }, signal)
-    const status = result?.task_status
-    if (status === 'SUCCESS') {
-      const videos = Array.isArray(result.video_result) ? result.video_result : []
-      const first = videos[0]
-      if (first === undefined || typeof first.url !== 'string' || first.url === '') {
-        throw new Error(`任务 ${id} 成功但没有视频结果`)
-      }
-      return first
-    }
-    if (status === 'FAIL') {
-      const reason = result?.error?.message ?? result?.message ?? '未知原因'
-      throw new Error(`任务 ${id} 失败：${reason}`)
-    }
-  }
+  return new Error('生成已取消（远端任务无法撤销，会按其自身超时结束）')
 }
 
 /**
@@ -457,14 +417,14 @@ function sleep(ms, signal) {
       reject(cancelledError())
       return
     }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolvePromise()
-    }, ms)
     const onAbort = () => {
       clearTimeout(timer)
       reject(cancelledError())
     }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolvePromise()
+    }, ms)
     signal.addEventListener('abort', onAbort, { once: true })
   })
 }
@@ -516,26 +476,9 @@ async function assertInsideWorkspace(base, candidate, label) {
 }
 
 /**
- * Run one ffmpeg/ffprobe child, converting cancellation into the shared error.
- * @param command - executable name.
- * @param args - argument vector, never a shell string.
- * @param signal - cancellation signal; aborting kills the child.
- * @returns stdout.
- */
-async function runMedia(command, args, signal) {
-  try {
-    const { stdout } = await run(command, args, { signal })
-    return stdout
-  } catch (error) {
-    if (signal.aborted) throw cancelledError()
-    throw error
-  }
-}
-
-/**
  * Whether a hostname is loopback, link-local, or a private address.
  * @param hostname - URL hostname.
- * @returns true for addresses a remote video URL must never target.
+ * @returns true for addresses a remote media URL must never target.
  */
 function isPrivateHostname(hostname) {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
@@ -553,9 +496,9 @@ function isPrivateHostname(hostname) {
 }
 
 /**
- * Restrict the download target: only HTTPS, and never a private/loopback address.
- * The URL comes from the provider response, so it is treated as untrusted input.
- * @param raw - provider-supplied video URL.
+ * Restrict a provider-supplied download target: only HTTPS, and never a private/loopback
+ * address. The URL comes from the provider response, so it is treated as untrusted input.
+ * @param raw - provider-supplied file URL.
  * @returns the parsed URL.
  */
 function assertDownloadUrl(raw) {
@@ -563,32 +506,91 @@ function assertDownloadUrl(raw) {
   try {
     url = new URL(raw)
   } catch {
-    throw new Error('智谱返回的视频链接不是合法 URL')
+    throw new Error('Agnes 返回的文件链接不是合法 URL')
   }
-  const mockAllowed = typeof process.env.DSH_MEDIA_ZHIPU_BASE_URL === 'string'
-    && process.env.DSH_MEDIA_ZHIPU_BASE_URL.trim() !== ''
   if (url.protocol === 'http:') {
     // Plain HTTP is acceptable only for the loopback mock used by the offline harness.
-    if (!(mockAllowed && isPrivateHostname(url.hostname))) {
-      throw new Error(`视频链接必须使用 HTTPS，拒绝 ${url.protocol}`)
+    if (!(AGNES_MOCK && isPrivateHostname(url.hostname))) {
+      throw new Error(`文件链接必须使用 HTTPS，拒绝 ${url.protocol}`)
     }
     return url
   }
-  if (url.protocol !== 'https:') throw new Error(`视频链接必须使用 HTTPS，拒绝 ${url.protocol}`)
+  if (url.protocol !== 'https:') throw new Error(`文件链接必须使用 HTTPS，拒绝 ${url.protocol}`)
   if (isPrivateHostname(url.hostname)) {
-    throw new Error(`视频链接指向内网地址，拒绝下载：${url.hostname}`)
+    throw new Error(`文件链接指向内网地址，拒绝下载：${url.hostname}`)
   }
   return url
 }
 
 /**
- * Download one settled video to a local path.
- * @param url - temporary video URL.
+ * Validate one caller-provided media URL. Agnes fetches these itself, so they must be
+ * publicly reachable; private hosts fail early with a clearer message than a remote 400.
+ * @param raw - caller value.
+ * @param label - parameter name used in the failure message.
+ * @returns the normalized URL string, or undefined for a blank value.
+ */
+function normalizeMediaUrl(raw, label) {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'string' || raw.trim() === '') return undefined
+  const value = raw.trim()
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    throw new Error(`${label} 必须是公网 http(s) URL，收到 ${JSON.stringify(value)}；本地文件请先托管到公网`)
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`${label} 只支持 http(s) URL，收到 ${url.protocol}`)
+  }
+  if (!AGNES_MOCK && isPrivateHostname(url.hostname)) {
+    throw new Error(`${label} 指向内网地址，Agnes 服务无法访问：${url.hostname}`)
+  }
+  return value
+}
+
+/**
+ * Download a small response body into memory, enforcing an upper bound.
+ * @param url - untrusted provider URL.
+ * @param signal - cancellation signal.
+ * @param maxBytes - hard size cap.
+ * @returns the bytes.
+ */
+async function downloadBytes(url, signal, maxBytes) {
+  const target = assertDownloadUrl(url)
+  let response
+  try {
+    response = await fetch(target, { signal })
+  } catch (error) {
+    if (signal.aborted) throw cancelledError()
+    throw new Error(`下载文件失败：${error.message}`)
+  }
+  if (!response.ok) throw new Error(`下载文件失败：HTTP ${response.status}`)
+  const declared = Number(response.headers.get('content-length') ?? '0')
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(`文件超过 ${Math.round(maxBytes / 1024 / 1024)} MB 上限，拒绝下载`)
+  }
+  if (response.body === null) throw new Error('下载文件失败：响应没有内容')
+  const chunks = []
+  let total = 0
+  for await (const chunk of response.body) {
+    if (signal.aborted) throw cancelledError()
+    total += chunk.byteLength
+    if (total > maxBytes) throw new Error(`文件超过 ${Math.round(maxBytes / 1024 / 1024)} MB 上限，已中止下载`)
+    chunks.push(Buffer.from(chunk))
+  }
+  return Buffer.concat(chunks, total)
+}
+
+/**
+ * Stream a response body straight to disk, enforcing an upper bound.
+ * Writes `<path>.part` first so a failed download never leaves a half file at the target.
+ * @param url - untrusted provider URL.
  * @param path - destination path.
  * @param signal - cancellation signal.
+ * @param maxBytes - hard size cap.
  * @returns the byte length.
  */
-async function downloadVideo(url, path, signal) {
+async function downloadToFile(url, path, signal, maxBytes) {
   const target = assertDownloadUrl(url)
   let response
   try {
@@ -598,95 +600,96 @@ async function downloadVideo(url, path, signal) {
     throw new Error(`下载视频失败：${error.message}`)
   }
   if (!response.ok) throw new Error(`下载视频失败：HTTP ${response.status}`)
-  const MAX_BYTES = 256 * 1024 * 1024
   const declared = Number(response.headers.get('content-length') ?? '0')
-  if (Number.isFinite(declared) && declared > MAX_BYTES) {
-    throw new Error(`视频文件超过 ${MAX_BYTES / 1024 / 1024} MB 上限，拒绝下载`)
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(`视频文件超过 ${Math.round(maxBytes / 1024 / 1024)} MB 上限，拒绝下载`)
   }
   if (response.body === null) throw new Error('下载视频失败：响应没有内容')
-  const chunks = []
+
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  const partial = `${path}.part`
   let total = 0
-  for await (const chunk of response.body) {
-    if (signal.aborted) throw cancelledError()
-    total += chunk.byteLength
-    if (total > MAX_BYTES) throw new Error(`视频文件超过 ${MAX_BYTES / 1024 / 1024} MB 上限，已中止下载`)
-    chunks.push(Buffer.from(chunk))
-  }
-  const bytes = Buffer.concat(chunks, total)
-  await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, bytes)
-  return bytes.byteLength
-}
+  const counter = new Transform({
+    transform(chunk, _encoding, callback) {
+      total += chunk.length
+      if (total > maxBytes) {
+        callback(new Error(`视频文件超过 ${Math.round(maxBytes / 1024 / 1024)} MB 上限，已中止下载`))
+        return
+      }
+      callback(null, chunk)
+    },
+  })
 
-/**
- * Probe a clip's duration in seconds.
- * @param path - media path.
- * @param signal - cancellation signal.
- * @returns the duration.
- */
-async function probeDuration(path, signal) {
-  const stdout = await runMedia('ffprobe', [
-    '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', path,
-  ], signal)
-  const value = Number.parseFloat(stdout.trim())
-  if (!Number.isFinite(value) || value <= 0) throw new Error(`无法读取视频时长：${path}`)
-  return value
-}
-
-/**
- * Extract the last frame of a clip for relay chaining.
- * @param clip - source clip.
- * @param framePath - destination JPEG.
- * @param signal - cancellation signal.
- */
-async function extractLastFrame(clip, framePath, signal) {
   try {
-    await runMedia('ffmpeg', ['-v', 'error', '-y', '-sseof', '-0.1', '-i', clip, '-frames:v', '1', '-q:v', '2', framePath], signal)
+    await pipeline(Readable.fromWeb(response.body), counter, createWriteStream(partial))
+    await rename(partial, path)
+  } catch (error) {
+    await rm(partial, { force: true }).catch(() => {})
+    if (signal.aborted) throw cancelledError()
+    throw error
+  }
+  return total
+}
+
+/* ------------------------------------------------------------------ Agnes ---- */
+
+/**
+ * One Agnes API call with the shared auth/JSON handling.
+ * @param path - path below the API host (e.g. `/v1/videos`).
+ * @param key - API key (never logged).
+ * @param init - request overrides.
+ * @param signal - cancellation signal.
+ * @returns the parsed JSON body.
+ */
+async function agnesRequest(base, path, key, init, signal) {
+  let response
+  try {
+    response = await fetch(`${base}${path}`, {
+      ...init,
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json' },
+      signal,
+    })
   } catch (error) {
     if (signal.aborted) throw cancelledError()
-    throw new Error(`提取接力尾帧失败（需要 ffmpeg）：${error.message}`)
+    const cause = error?.cause?.code ?? error?.cause?.message
+    throw new Error(`无法连接 Agnes API（${base}）：${cause ?? error.message}`)
   }
+
+  const text = await response.text()
+  let payload
+  try {
+    payload = text === '' ? {} : JSON.parse(text)
+  } catch {
+    throw new Error(`Agnes 接口返回的不是 JSON（HTTP ${response.status}）`)
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    throw new Error(`Agnes 拒绝了 API Key（HTTP ${response.status}）：请确认 Key 有效且已开通对应模型权限`)
+  }
+  if (!response.ok) {
+    const message = payload?.error?.message ?? payload?.message ?? `HTTP ${response.status}`
+    const error = new Error(`Agnes 接口失败（HTTP ${response.status}）：${message}`)
+    error.status = response.status
+    throw error
+  }
+  return payload
 }
 
 /**
- * Concatenate clips into one file, with optional cross-fade.
- * @param clips - ordered clip paths.
- * @param output - destination path.
- * @param fade - cross-fade seconds; 0 means a hard cut.
- * @param signal - cancellation signal; aborting kills the encoder.
+ * Encode a local image as a data URI for the image-editing reference array.
+ * @param path - absolute image path.
+ * @returns the data URI.
  */
-async function composeClips(clips, output, fade, signal) {
-  await mkdir(dirname(output), { recursive: true })
-  const args = ['-v', 'error', '-y']
-  for (const clip of clips) args.push('-i', clip)
-
-  if (clips.length === 1 || fade <= 0) {
-    const streams = clips.map((_clip, index) => `[${index}:v]`).join('')
-    args.push(
-      '-filter_complex', `${streams}concat=n=${clips.length}:v=1:a=0[v]`,
-      '-map', '[v]', '-c:v', 'libx264', '-crf', '20', '-pix_fmt', 'yuv420p',
-      output,
-    )
-    await runMedia('ffmpeg', args, signal)
-    return
+async function imageDataUri(path) {
+  const info = await stat(path)
+  if (info.size > AGNES_IMAGE_REF_MAX_BYTES) {
+    throw new Error(`参考图 ${path} 为 ${(info.size / 1024 / 1024).toFixed(1)} MB，超过 Agnes 15 MB 上限`)
   }
-
-  const durations = await Promise.all(clips.map(clip => probeDuration(clip, signal)))
-  const parts = []
-  let offset = 0
-  let label = '0:v'
-  for (let index = 1; index < clips.length; index += 1) {
-    offset += durations[index - 1] - fade
-    const next = index < clips.length - 1 ? `x${index}` : 'v'
-    parts.push(`[${label}][${index}:v]xfade=transition=fade:duration=${fade}:offset=${offset.toFixed(3)}[${next}]`)
-    label = next
-  }
-  args.push(
-    '-filter_complex', parts.join(';'),
-    '-map', '[v]', '-c:v', 'libx264', '-crf', '20', '-pix_fmt', 'yuv420p',
-    output,
-  )
-  await runMedia('ffmpeg', args, signal)
+  const bytes = await readFile(path)
+  const extension = imageExtension(bytes)
+  if (extension === undefined) throw new Error(`参考图 ${path} 不是可识别的 JPEG/PNG/WebP`)
+  const mime = extension === 'jpg' ? 'image/jpeg' : `image/${extension}`
+  return `data:${mime};base64,${bytes.toString('base64')}`
 }
 
 /**
@@ -706,6 +709,106 @@ async function resolveLocalImage(base, raw, label) {
   }
   if (!info.isFile()) throw new Error(`${label} 必须指向一个文件：${JSON.stringify(raw)}`)
   return await assertInsideWorkspace(base, resolved, label)
+}
+
+/**
+ * Normalize one image reference: a public URL stays as-is, a workspace path becomes a data URI.
+ * @param base - session workspace.
+ * @param raw - caller value.
+ * @param label - parameter name for failure messages.
+ * @returns the normalized reference.
+ */
+async function imageReference(base, raw, label) {
+  const value = raw.trim()
+  if (/^https?:\/\//i.test(value)) return normalizeMediaUrl(value, label)
+  return imageDataUri(await resolveLocalImage(base, value, label))
+}
+
+/**
+ * Run one Agnes image request (generation, editing, or multi-image composition).
+ * @param key - Agnes API key.
+ * @param body - request body.
+ * @param signal - cancellation signal.
+ * @returns the image bytes.
+ */
+async function agnesGenerateImage(base, key, body, signal) {
+  const payload = await agnesRequest(base, '/v1/images/generations', key, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }, signal)
+  const first = Array.isArray(payload?.data) ? payload.data[0] : undefined
+  if (first === undefined) throw new Error('Agnes 没有返回图片结果')
+  if (typeof first.b64_json === 'string' && first.b64_json !== '') {
+    return Buffer.from(first.b64_json.replace(/^data:[^;,]+;base64,/, ''), 'base64')
+  }
+  if (typeof first.url === 'string' && first.url !== '') {
+    return downloadBytes(first.url, signal, AGNES_IMAGE_DOWNLOAD_MAX_BYTES)
+  }
+  throw new Error('Agnes 返回的结果既没有 url 也没有 b64_json')
+}
+
+/**
+ * Submit one Agnes video task.
+ * @param key - Agnes API key.
+ * @param body - creation body.
+ * @param signal - cancellation signal.
+ * @returns the video id.
+ */
+async function submitAgnesVideo(base, key, body, signal) {
+  const payload = await agnesRequest(base, '/v1/videos', key, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }, signal)
+  const videoId = payload?.video_id ?? payload?.id
+  if (typeof videoId !== 'string' || videoId === '') throw new Error('Agnes 没有返回 video_id')
+  return videoId
+}
+
+/**
+ * Poll one Agnes video task until it completes, honoring cancellation and the deadline.
+ * @param key - Agnes API key.
+ * @param videoId - video id from the creation response.
+ * @param model - model name used for creation (required for keyframe/reference polling).
+ * @param signal - cancellation signal (already fused with the deadline).
+ * @returns the completed task payload.
+ */
+async function pollAgnesVideo(base, key, videoId, model, signal) {
+  const startedAt = Date.now()
+  let interval = AGNES_POLL_INTERVAL_MS
+  for (;;) {
+    if (signal.aborted) throw cancelledError()
+    await sleep(interval, signal)
+    if (Date.now() - startedAt > AGNES_POLL_TIMEOUT_MS) {
+      throw new Error(`视频任务 ${videoId} 轮询超过 ${Math.round(AGNES_POLL_TIMEOUT_MS / 60000)} 分钟仍未完成`)
+    }
+
+    let payload
+    try {
+      const query = `video_id=${encodeURIComponent(videoId)}&model_name=${encodeURIComponent(model)}`
+      payload = await agnesRequest(base, `/agnesapi?${query}`, key, { method: 'GET' }, signal)
+    } catch (error) {
+      // Rate limits and transient server errors are retried with a wider interval.
+      const status = error?.status
+      if (status === 429 || (typeof status === 'number' && status >= 500 && status < 600)) {
+        interval = Math.min(Math.round(interval * 1.5), 15000)
+        continue
+      }
+      throw error
+    }
+
+    const status = payload?.status
+    if (status === 'completed') {
+      if (typeof payload?.url !== 'string' || payload.url === '') {
+        throw new Error(`视频任务 ${videoId} 已完成但没有返回 url`)
+      }
+      return payload
+    }
+    if (status === 'failed') {
+      const reason = payload?.error?.message ?? '未知原因'
+      throw new Error(`视频任务 ${videoId} 失败：${reason}`)
+    }
+    interval = AGNES_POLL_INTERVAL_MS
+  }
 }
 
 /* ------------------------------------------------------------------ tools ---- */
@@ -767,7 +870,7 @@ function apply(ctx, config) {
     }), 'dsh-media: settings RPC')
   }
 
-  /* ---- ai_image ---- */
+  /* ---- ai_image (Cloudflare Workers AI) ---- */
 
   ctx.tools.register(defineTool({
     name: 'ai_image',
@@ -863,39 +966,171 @@ function apply(ctx, config) {
     },
   }), { when: () => settings().enableImage === true })
 
-  /* ---- ai_video ---- */
+  /* ---- agnes_image ---- */
 
   ctx.tools.register(defineTool({
-    name: 'ai_video',
-    description: '按文字或首帧图生成视频（智谱 CogVideoX）。支持 single（单条）、relay（首尾帧接力）、storyboard（分镜批量出片）三种模式；异步提交后轮询下载，只返回工作区内的视频路径。',
-    timeoutMs: VIDEO_TOOL_TIMEOUT_MS,
+    name: 'agnes_image',
+    description: '按文字描述生成或编辑图片（Agnes Image 2.5 Flash）：支持文生图、图生图和多图合成，按尺寸档位与画幅输出到工作区，只返回路径。',
+    timeoutMs: AGNES_IMAGE_TIMEOUT_MS,
     parameters: {
-      prompt: {
+      prompt: { type: 'string', required: true, description: `画面描述或编辑指令，1-${PROMPT_MAX} 字符。` },
+      size: {
         type: 'string',
-        description: `视频画面/运动描述，1-${VIDEO_PROMPT_MAX} 字符；storyboard 模式下可作为 shots 未提供 prompt 时的默认值。`,
+        enum: AGNES_IMAGE_SIZES,
+        description: `输出尺寸档位，默认取设置页的 ${DEFAULTS.agnesImageSize}；也兼容 1024x768 这类像素写法。`,
+      },
+      ratio: {
+        type: 'string',
+        enum: AGNES_IMAGE_RATIOS,
+        description: `画幅比例，默认取设置页的 ${DEFAULTS.agnesImageRatio}；仅与档位式 size 配合使用。`,
       },
       image: {
-        type: 'string',
-        description: '可选首帧图片路径（工作区内，jpeg/png/webp）。给了就是图生视频。',
+        type: 'array',
+        items: { type: 'string' },
+        description: '参考图：公网 URL 或工作区内图片路径（本地会转 data URI）。图生图传 1 张，多图合成传多张。',
       },
+      model: { type: 'string', description: '覆盖默认生图模型 id，默认 agnes-image-2.5-flash。' },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string', required: true, description: '写入的图片绝对路径。' },
+          model: { type: 'string', required: true, description: '实际使用的模型 id。' },
+          size: { type: 'string', required: true, description: '实际使用的尺寸档位或像素尺寸。' },
+          ratio: { type: 'string', description: '实际使用的画幅比例（仅档位式 size）。' },
+          bytes: { type: 'integer', required: true, description: '文件字节数。' },
+        },
+      },
+      render: (_args, value) => [{
+        type: 'text',
+        text: `已生成图片（Agnes · ${value.model} · ${value.size}${value.ratio === undefined ? '' : ` · ${value.ratio}`}），${Math.round(value.bytes / 1024)} KB：${value.path}`,
+      }],
+    },
+    presentCall: args => ({ card: 'generic', title: `Agnes 生成图片：${args.prompt.slice(0, 36)}`, kind: 'other', rawInput: {} }),
+    async execute(args, exec) {
+      const settingsNow = settings()
+      const prompt = args.prompt.trim()
+      if (prompt === '') throw new Error('prompt 不能为空')
+      if (prompt.length > PROMPT_MAX) throw new Error(`prompt 超过 ${PROMPT_MAX} 字符（收到 ${prompt.length}）`)
+
+      const model = typeof args.model === 'string' && args.model.trim() !== '' ? args.model.trim() : settingsNow.agnesImageModel
+      if (!AGNES_MODEL_PATTERN.test(model)) throw new Error(`model 不合法：${JSON.stringify(model)}`)
+      const size = typeof args.size === 'string' && args.size.trim() !== '' ? args.size.trim() : settingsNow.agnesImageSize
+      const pixelSize = SIZE_PATTERN.test(size)
+      if (!pixelSize && !AGNES_IMAGE_SIZES.includes(size)) {
+        throw new Error(`size 只能是 ${AGNES_IMAGE_SIZES.join(' / ')} 或 WIDTHxHEIGHT，收到 ${JSON.stringify(size)}`)
+      }
+      const ratio = typeof args.ratio === 'string' && args.ratio.trim() !== '' ? args.ratio.trim() : settingsNow.agnesImageRatio
+      if (!pixelSize && !AGNES_IMAGE_RATIOS.includes(ratio)) {
+        throw new Error(`ratio 只能是 ${AGNES_IMAGE_RATIOS.join(' / ')}，收到 ${JSON.stringify(ratio)}`)
+      }
+
+      const workspace = workingDirOf(ctx, exec)
+      const refs = Array.isArray(args.image) ? args.image : []
+      const images = []
+      for (let index = 0; index < refs.length; index += 1) {
+        if (typeof refs[index] !== 'string' || refs[index].trim() === '') continue
+        images.push(await imageReference(workspace, refs[index], `image[${index}]`))
+      }
+
+      const key = await resolveSecret(ctx, 'AGNES_API_KEY')
+      if (key === undefined) {
+        throw new Error('未找到凭证「AGNES_API_KEY」：请在设置页或 ~/.dsh/.credentials.yaml 的 refs 下保存 Agnes API Key')
+      }
+
+      const body = {
+        model,
+        prompt,
+        size,
+        ...(pixelSize ? {} : { ratio }),
+        extra_body: {
+          response_format: 'url',
+          ...(images.length > 0 ? { image: images } : {}),
+        },
+      }
+
+      const base = agnesBaseOf(settingsNow)
+      const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(AGNES_IMAGE_TIMEOUT_MS)])
+      const bytes = await agnesGenerateImage(base, key, body, signal)
+      const extension = imageExtension(bytes)
+      if (extension === undefined) throw new Error('Agnes 返回的数据不是可识别的图片（JPEG/PNG/WebP）')
+
+      let directory = outputDirOf(workspace, settingsNow.agnesOutputDir)
+      if (!isAbsolute(settingsNow.agnesOutputDir)) {
+        directory = await assertInsideWorkspace(workspace, directory, 'Agnes 图片输出目录')
+      }
+      const path = join(directory, fileName('agnes', extension))
+      try {
+        await mkdir(directory, { recursive: true, mode: 0o700 })
+        await writeFile(path, bytes)
+      } catch (error) {
+        throw new Error(`无法写入图片 ${path}：${error.message}`)
+      }
+
+      return {
+        path,
+        model,
+        size,
+        ...(pixelSize ? {} : { ratio }),
+        bytes: bytes.byteLength,
+      }
+    },
+  }), { when: () => settings().enableAgnesImage === true })
+
+  /* ---- agnes_video ---- */
+
+  ctx.tools.register(defineTool({
+    name: 'agnes_video',
+    description: '用 Agnes Video 2.5 生成视频（文生视频 / 首尾帧控制 / 多模态参考）：异步提交后轮询下载，只返回工作区内的视频路径。素材必须是公网可访问 URL。',
+    timeoutMs: AGNES_VIDEO_TOOL_TIMEOUT_MS,
+    parameters: {
+      prompt: { type: 'string', required: true, description: `视频内容描述，1-${AGNES_PROMPT_MAX} 字符。参考模式用 <Picture N> / <Audio N> / <Video N> 指代素材。` },
       mode: {
         type: 'string',
-        description: '生成模式：single（默认，生成一条）、relay（首尾帧接力，每条用上一段尾帧作下一段首帧）、storyboard（按 shots 逐镜生成并拼接）。',
+        enum: AGNES_VIDEO_MODES,
+        description: 'text=纯文字；keyframe=首帧/尾帧控制；reference=图片/音频/视频参考。默认 text。',
       },
-      clips: {
-        type: 'integer',
-        description: 'relay 模式的接力段数，默认 2，范围 1-6。',
+      seconds: { type: 'integer', description: '视频时长（秒），4-12，默认取设置页的值。' },
+      size: {
+        type: 'string',
+        enum: AGNES_VIDEO_SIZES,
+        description: `分辨率档位，默认取设置页的 ${DEFAULTS.agnesVideoSize}；flash 模型只支持 720P。`,
       },
-      shots: {
+      aspect_ratio: {
+        type: 'string',
+        enum: AGNES_VIDEO_RATIOS,
+        description: `画幅比例，默认取设置页的 ${DEFAULTS.agnesVideoAspect}。`,
+      },
+      seed: { type: 'integer', description: '随机种子（非负整数），相同种子提高可复现性。' },
+      first_frame: { type: 'string', description: 'keyframe 模式的首帧图片 URL（公网可访问）。' },
+      last_frame: { type: 'string', description: 'keyframe 模式的尾帧图片 URL（公网可访问）。' },
+      images: {
         type: 'array',
-        description: 'storyboard 模式的分镜列表；每项为 { prompt, image? }。',
+        items: { type: 'string' },
+        description: 'reference 模式的参考图片 URL 列表（最多 8 张，flash 最多 5 张）。',
       },
-      model: { type: 'string', description: '覆盖默认视频模型：cogvideox-flash（5 秒、仅首帧）或 cogvideox-3（5/10 秒、可首尾帧）。' },
-      size: { type: 'string', description: '分辨率，默认 1280x960；flash 支持 1280x960 / 1920x1080 / 1080x1920。' },
-      duration: { type: 'integer', description: '单段时长（秒）。flash 只支持 5；cogvideox-3 支持 5 或 10。' },
-      fade: { type: 'number', description: '拼接时交叉淡化秒数，默认 0.6；0 表示硬切。仅 relay/storyboard 生效。' },
-      watermark: { type: 'boolean', description: '是否保留平台「AI生成」水印，默认 false。' },
+      audios: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'reference 模式的参考音频 URL 列表（最多 3 段）。',
+      },
+      videos: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            url: { type: 'string', required: true, description: '参考视频的公网 URL。' },
+            start_seconds: { type: 'number', description: '从参考视频的第几秒开始读取，默认 0。' },
+            require_audio: { type: 'boolean', description: '是否要求参考视频必须带音轨，默认 false。' },
+          },
+        },
+        description: 'reference 模式的参考视频列表（最多 1 个，flash 不支持）。',
+      },
       out: { type: 'string', description: '输出文件名或工作区相对路径；省略则写到视频输出目录。' },
+      model: { type: 'string', description: '覆盖默认视频模型：agnes-video-2.5（默认）或 agnes-video-2.5-flash。' },
     },
     output: {
       schema: {
@@ -903,150 +1138,142 @@ function apply(ctx, config) {
         additionalProperties: false,
         properties: {
           path: { type: 'string', required: true, description: '成片绝对路径。' },
-          mode: { type: 'string', required: true, description: 'single / relay / storyboard。' },
+          videoId: { type: 'string', required: true, description: 'Agnes 视频任务 id。' },
+          mode: { type: 'string', required: true, description: '实际使用的生成模式。' },
           model: { type: 'string', required: true, description: '实际使用的视频模型。' },
-          size: { type: 'string', required: true, description: '实际使用的分辨率。' },
-          duration: { type: 'integer', required: true, description: '单段时长（秒）。' },
-          clips: {
-            type: 'array',
-            required: true,
-            description: '每一段的本地路径与时长。',
-            items: {
-              type: 'object',
-              additionalProperties: false,
-              properties: {
-                path: { type: 'string', required: true },
-                seconds: { type: 'number', required: true },
-              },
-            },
-          },
-          bytes: { type: 'integer', required: true, description: '成片字节数。' },
+          size: { type: 'string', required: true, description: '实际使用的分辨率档位。' },
+          aspectRatio: { type: 'string', required: true, description: '实际使用的画幅比例。' },
+          seconds: { type: 'integer', required: true, description: '成片时长（秒）。' },
+          bytes: { type: 'integer', required: true, description: '文件字节数。' },
         },
       },
       render: (_args, value) => [{
         type: 'text',
-        text: `已生成视频（${value.mode} · ${value.model} · ${value.size} · ${value.duration}s × ${value.clips.length} 段），${Math.round(value.bytes / 1024)} KB：${value.path}`,
+        text: `已生成视频（Agnes · ${value.mode} · ${value.model} · ${value.size} · ${value.aspectRatio} · ${value.seconds}s），${Math.round(value.bytes / 1024)} KB：${value.path}`,
       }],
     },
-    presentCall: args => ({ card: 'generic', title: `生成视频：${String(args.prompt ?? args.mode ?? 'video').slice(0, 36)}`, kind: 'other', rawInput: {} }),
+    presentCall: args => ({ card: 'generic', title: `Agnes 生成视频：${String(args.prompt ?? 'video').slice(0, 32)}`, kind: 'other', rawInput: {} }),
     async execute(args, exec) {
       const settingsNow = settings()
-      const workspace = workingDirOf(ctx, exec)
-      const mode = normalizeMode(args.mode)
-      const model = typeof args.model === 'string' && args.model.trim() !== '' ? args.model.trim() : settingsNow.videoModel
-      const size = typeof args.size === 'string' && args.size.trim() !== '' ? args.size.trim() : settingsNow.videoSize
-      const duration = args.duration ?? settingsNow.videoDuration
-      const fade = args.fade === undefined ? 0.6 : args.fade
+      const prompt = args.prompt.trim()
+      if (prompt === '') throw new Error('prompt 不能为空')
+      if (prompt.length > AGNES_PROMPT_MAX) throw new Error(`prompt 超过 ${AGNES_PROMPT_MAX} 字符（收到 ${prompt.length}）`)
 
-      if (!SIZE_PATTERN.test(size)) throw new Error(`size 不合法：${JSON.stringify(size)}，应形如 1280x960`)
-      if (!/^[A-Za-z0-9._-]+$/.test(model)) throw new Error(`model 不合法：${JSON.stringify(model)}`)
-      if (!Number.isInteger(duration) || duration <= 0) throw new Error(`duration 必须是正整数秒，收到 ${String(duration)}`)
-      if (model === 'cogvideox-flash' && duration !== 5) throw new Error('cogvideox-flash 只支持 5 秒：请把 duration 设为 5 或换用 cogvideox-3')
-      if (model !== 'cogvideox-flash' && duration !== 5 && duration !== 10) throw new Error(`${model} 只支持 5 或 10 秒，收到 ${duration}`)
-      if (!Number.isFinite(fade) || fade < 0 || fade > 4) throw new Error(`fade 必须在 0-4 秒之间，收到 ${String(fade)}`)
+      const mode = normalizeVideoMode(args.mode)
+      const model = typeof args.model === 'string' && args.model.trim() !== '' ? args.model.trim() : settingsNow.agnesVideoModel
+      if (!AGNES_MODEL_PATTERN.test(model)) throw new Error(`model 不合法：${JSON.stringify(model)}`)
 
-      const key = await resolveSecret(ctx, settingsNow.zhipuRef)
-      if (key === undefined) {
-        throw new Error(`未找到凭证「${settingsNow.zhipuRef}」：请在设置页或 ~/.dsh/.credentials.yaml 的 refs 下保存智谱 API Key`)
+      const size = typeof args.size === 'string' && args.size.trim() !== '' ? args.size.trim() : settingsNow.agnesVideoSize
+      if (!AGNES_VIDEO_SIZES.includes(size)) {
+        throw new Error(`size 只能是 ${AGNES_VIDEO_SIZES.join(' / ')}，收到 ${JSON.stringify(size)}`)
+      }
+      if (model === 'agnes-video-2.5-flash' && size !== '720P') {
+        throw new Error('agnes-video-2.5-flash 只支持 size="720P"')
       }
 
-      const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(VIDEO_POLL_TIMEOUT_MS)])
-      const workDir = join(tmpdir(), `dsh-media-${randomBytes(4).toString('hex')}`)
-      await mkdir(workDir, { recursive: true, mode: 0o700 })
-      const clips = []
-      const tasks = []
+      const aspectRatio = typeof args.aspect_ratio === 'string' && args.aspect_ratio.trim() !== ''
+        ? args.aspect_ratio.trim()
+        : settingsNow.agnesVideoAspect
+      if (!AGNES_VIDEO_RATIOS.includes(aspectRatio)) {
+        throw new Error(`aspect_ratio 只能是 ${AGNES_VIDEO_RATIOS.join(' / ')}，收到 ${JSON.stringify(aspectRatio)}`)
+      }
 
-      try {
+      const seconds = args.seconds ?? settingsNow.agnesVideoDuration
+      if (!Number.isInteger(seconds) || seconds < 4 || seconds > 12) {
+        throw new Error(`seconds 必须是 4-12 之间的整数，收到 ${String(seconds)}`)
+      }
+      if (args.seed !== undefined && (!Number.isInteger(args.seed) || args.seed < 0)) {
+        throw new Error(`seed 必须是非负整数，收到 ${String(args.seed)}`)
+      }
 
-        if (mode === 'single' || mode === 'relay') {
-          const basePrompt = typeof args.prompt === 'string' ? args.prompt.trim() : ''
-          if (basePrompt === '') throw new Error('prompt 不能为空')
-          if (basePrompt.length > VIDEO_PROMPT_MAX) throw new Error(`prompt 超过 ${VIDEO_PROMPT_MAX} 字符（收到 ${basePrompt.length}）`)
-          const count = mode === 'relay' ? clampInteger(args.clips ?? 2, 1, 6, 'clips') : 1
-          let firstFrame = typeof args.image === 'string' && args.image.trim() !== ''
-            ? await resolveLocalImage(workspace, args.image.trim(), 'image')
-            : undefined
-
-          for (let index = 0; index < count; index += 1) {
-            const body = {
-              model,
-              prompt: basePrompt,
-              size,
-              fps: 30,
-              watermark_enabled: args.watermark === true,
-            }
-            if (model !== 'cogvideox-flash') body.duration = duration
-            if (firstFrame !== undefined) body.image_url = await imageDataUri(firstFrame)
-
-            const id = await submitVideo(key, body, signal)
-            tasks.push(id)
-            const result = await pollVideo(key, id, signal)
-            const clipPath = join(workDir, `clip-${String(index + 1).padStart(2, '0')}.mp4`)
-            await downloadVideo(result.url, clipPath, signal)
-            clips.push({ path: clipPath, seconds: await probeDuration(clipPath, signal) })
-
-            if (mode === 'relay' && index < count - 1) {
-              const frame = join(workDir, `frame-${String(index + 1).padStart(2, '0')}.jpg`)
-              await extractLastFrame(clipPath, frame, signal)
-              firstFrame = frame
-            }
-          }
-        } else {
-          const shots = Array.isArray(args.shots) ? args.shots : []
-          if (shots.length === 0) throw new Error('storyboard 模式需要 shots（至少一个分镜）')
-          if (shots.length > 8) throw new Error('storyboard 最多 8 个分镜')
-          const fallbackPrompt = typeof args.prompt === 'string' ? args.prompt.trim() : ''
-
-          for (let index = 0; index < shots.length; index += 1) {
-            const shot = shots[index] ?? {}
-            const shotPrompt = typeof shot.prompt === 'string' && shot.prompt.trim() !== '' ? shot.prompt.trim() : fallbackPrompt
-            if (shotPrompt === '') throw new Error(`第 ${index + 1} 个分镜缺少 prompt`)
-            if (shotPrompt.length > VIDEO_PROMPT_MAX) throw new Error(`第 ${index + 1} 个分镜 prompt 超过 ${VIDEO_PROMPT_MAX} 字符`)
-            const body = {
-              model,
-              prompt: shotPrompt,
-              size,
-              fps: 30,
-              watermark_enabled: args.watermark === true,
-            }
-            if (model !== 'cogvideox-flash') body.duration = duration
-            if (typeof shot.image === 'string' && shot.image.trim() !== '') {
-              body.image_url = await imageDataUri(await resolveLocalImage(workspace, shot.image.trim(), `shots[${index}].image`))
-            }
-            const id = await submitVideo(key, body, signal)
-            tasks.push(id)
-            const result = await pollVideo(key, id, signal)
-            const clipPath = join(workDir, `shot-${String(index + 1).padStart(2, '0')}.mp4`)
-            await downloadVideo(result.url, clipPath, signal)
-            clips.push({ path: clipPath, seconds: await probeDuration(clipPath, signal) })
-          }
+      // Mode-specific media, validated locally so the remote never answers with a bare 400.
+      const firstFrame = normalizeMediaUrl(args.first_frame, 'first_frame')
+      const lastFrame = normalizeMediaUrl(args.last_frame, 'last_frame')
+      const images = normalizeMediaList(args.images, 'images')
+      const audios = normalizeMediaList(args.audios, 'audios')
+      const videos = normalizeVideoRefs(args.videos)
+      if (mode === 'text') {
+        if (firstFrame !== undefined || lastFrame !== undefined || images.length > 0 || audios.length > 0 || videos.length > 0) {
+          throw new Error('text 模式不接受任何素材：首帧/尾帧需用 keyframe 模式，图片/音频/视频参考需用 reference 模式')
         }
+      } else if (mode === 'keyframe') {
+        if (firstFrame === undefined && lastFrame === undefined) {
+          throw new Error('keyframe 模式需要 first_frame 与 last_frame 至少一个')
+        }
+        if (images.length > 0 || audios.length > 0 || videos.length > 0) {
+          throw new Error('keyframe 模式只接受 first_frame / last_frame，不接受 images / audios / videos')
+        }
+      } else {
+        if (firstFrame !== undefined || lastFrame !== undefined) {
+          throw new Error('reference 模式不接受 first_frame / last_frame，请改用 keyframe 模式')
+        }
+        if (images.length === 0 && audios.length === 0 && videos.length === 0) {
+          throw new Error('reference 模式至少需要 images / audios / videos 中的一类')
+        }
+        if (images.length > 8) throw new Error('reference 模式最多 8 张参考图片')
+        if (model === 'agnes-video-2.5-flash' && images.length > 5) {
+          throw new Error('agnes-video-2.5-flash 的 reference 模式最多 5 张参考图片')
+        }
+        if (audios.length > 3) throw new Error('reference 模式最多 3 段参考音频')
+        if (model === 'agnes-video-2.5-flash' && videos.length > 0) {
+          throw new Error('agnes-video-2.5-flash 不支持参考视频')
+        }
+        if (videos.length > 1) throw new Error('reference 模式最多 1 个参考视频')
+      }
 
-        const directory = outputDirOf(workspace, settingsNow.videoOutputDir)
-        const target = await resolveOutputPath(workspace, directory, args.out, mode)
-        await composeClips(clips.map(clip => clip.path), target, mode === 'single' ? 0 : fade, signal)
-        const info = await stat(target)
+      const key = await resolveSecret(ctx, 'AGNES_API_KEY')
+      if (key === undefined) {
+        throw new Error('未找到凭证「AGNES_API_KEY」：请在设置页或 ~/.dsh/.credentials.yaml 的 refs 下保存 Agnes API Key')
+      }
+
+      const body = {
+        model,
+        prompt,
+        mode,
+        seconds: String(seconds),
+        size,
+        aspect_ratio: aspectRatio,
+        ...(args.seed === undefined ? {} : { seed: args.seed }),
+        ...(firstFrame === undefined ? {} : { first_frame: firstFrame }),
+        ...(lastFrame === undefined ? {} : { last_frame: lastFrame }),
+        ...(images.length === 0 ? {} : { images }),
+        ...(audios.length === 0 ? {} : { audios }),
+        ...(videos.length === 0 ? {} : { videos }),
+      }
+
+      const workspace = workingDirOf(ctx, exec)
+      const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(AGNES_VIDEO_TOOL_TIMEOUT_MS)])
+
+      const base = agnesBaseOf(settingsNow)
+      let videoId
+      try {
+        videoId = await submitAgnesVideo(base, key, body, signal)
+        const result = await pollAgnesVideo(base, key, videoId, model, signal)
+
+        const directory = outputDirOf(workspace, settingsNow.agnesVideoOutputDir)
+        const target = await resolveOutputPath(workspace, directory, args.out, 'agnes-video')
+        const bytes = await downloadToFile(result.url, target, signal, AGNES_VIDEO_DOWNLOAD_MAX_BYTES)
+        const finishedSeconds = Number.parseInt(String(result.seconds ?? seconds), 10)
         return {
           path: target,
+          videoId,
           mode,
           model,
           size,
-          duration,
-          clips,
-          bytes: info.size,
+          aspectRatio,
+          seconds: Number.isInteger(finishedSeconds) ? finishedSeconds : seconds,
+          bytes,
         }
       } catch (error) {
-        // A deadline abort is not a user cancellation: name it precisely and keep the task ids.
+        // A deadline abort is not a user cancellation: name it precisely and keep the task id.
         if (signal.aborted && !exec.signal.aborted) {
-          const ids = tasks.length > 0 ? `（已提交任务 ${tasks.join(', ')}）` : ''
-          throw new Error(`视频生成轮询超时：远端任务未在 ${Math.round(VIDEO_POLL_TIMEOUT_MS / 60000)} 分钟内完成${ids}`)
+          const id = videoId === undefined ? '' : `（已提交任务 ${videoId}）`
+          throw new Error(`视频生成轮询超时：远端任务未在 ${Math.round(AGNES_VIDEO_TOOL_TIMEOUT_MS / 60000)} 分钟内完成${id}`)
         }
         throw error
-      } finally {
-        await rm(workDir, { recursive: true, force: true })
       }
     },
-  }), { when: () => settings().enableVideo === true })
+  }), { when: () => settings().enableAgnesVideo === true })
 }
 
 /* ------------------------------------------------------------------ helpers ---- */
@@ -1070,7 +1297,7 @@ function reply(rpcId, result) {
  * @returns an RPC result envelope.
  */
 async function settingsHandler(ctx, method, payload) {
-  const refs = ['CF_API_TOKEN', 'CF_ACCOUNT_ID', 'ZHIPU_API_KEY']
+  const refs = ['CF_API_TOKEN', 'CF_ACCOUNT_ID', 'AGNES_API_KEY']
   if (method === 'describe') {
     return {
       ok: true,
@@ -1086,22 +1313,38 @@ async function settingsHandler(ctx, method, payload) {
     for (const field of TEXT_FIELDS) {
       if (typeof patch[field] === 'string') nextPatch[field] = patch[field]
     }
-    for (const field of ['enableImage', 'enableVideo']) {
+    for (const field of BOOLEAN_FIELDS) {
       if (typeof patch[field] === 'boolean') nextPatch[field] = patch[field]
     }
-    if (patch.videoDuration !== undefined) {
-      if (!Number.isInteger(patch.videoDuration) || patch.videoDuration <= 0) {
-        return { ok: false, error: { code: 'dsh-media/bad-request', message: 'videoDuration 必须是正整数秒' } }
+    if (patch.agnesVideoDuration !== undefined) {
+      if (!Number.isInteger(patch.agnesVideoDuration) || patch.agnesVideoDuration < 4 || patch.agnesVideoDuration > 12) {
+        return { ok: false, error: { code: 'dsh-media/bad-request', message: 'agnesVideoDuration 必须是 4-12 之间的整数秒' } }
       }
-      nextPatch.videoDuration = patch.videoDuration
+      nextPatch.agnesVideoDuration = patch.agnesVideoDuration
     }
-    if (nextPatch.videoSize !== undefined && !SIZE_PATTERN.test(nextPatch.videoSize)) {
-      return { ok: false, error: { code: 'dsh-media/bad-request', message: `videoSize 需形如 1280x960，收到 ${JSON.stringify(nextPatch.videoSize)}` } }
+    if (nextPatch.agnesImageSize !== undefined && !AGNES_IMAGE_SIZES.includes(nextPatch.agnesImageSize) && !SIZE_PATTERN.test(nextPatch.agnesImageSize)) {
+      return { ok: false, error: { code: 'dsh-media/bad-request', message: `agnesImageSize 只能是 ${AGNES_IMAGE_SIZES.join(' / ')}` } }
+    }
+    if (nextPatch.agnesImageRatio !== undefined && !AGNES_IMAGE_RATIOS.includes(nextPatch.agnesImageRatio)) {
+      return { ok: false, error: { code: 'dsh-media/bad-request', message: `agnesImageRatio 只能是 ${AGNES_IMAGE_RATIOS.join(' / ')}` } }
+    }
+    if (nextPatch.agnesVideoSize !== undefined && !AGNES_VIDEO_SIZES.includes(nextPatch.agnesVideoSize)) {
+      return { ok: false, error: { code: 'dsh-media/bad-request', message: `agnesVideoSize 只能是 ${AGNES_VIDEO_SIZES.join(' / ')}` } }
+    }
+    if (nextPatch.agnesVideoAspect !== undefined && !AGNES_VIDEO_RATIOS.includes(nextPatch.agnesVideoAspect)) {
+      return { ok: false, error: { code: 'dsh-media/bad-request', message: `agnesVideoAspect 只能是 ${AGNES_VIDEO_RATIOS.join(' / ')}` } }
+    }
+    if (nextPatch.agnesBaseUrl !== undefined) {
+      try {
+        nextPatch.agnesBaseUrl = normalizeBaseUrl(nextPatch.agnesBaseUrl)
+      } catch (error) {
+        return { ok: false, error: { code: 'dsh-media/bad-request', message: error instanceof Error ? error.message : String(error) } }
+      }
     }
 
     await saveSettings(nextPatch)
 
-    const secretPatch = { cfToken: 'CF_API_TOKEN', zhipuKey: 'ZHIPU_API_KEY', cfAccountId: 'CF_ACCOUNT_ID' }
+    const secretPatch = { cfToken: 'CF_API_TOKEN', cfAccountId: 'CF_ACCOUNT_ID', agnesKey: 'AGNES_API_KEY' }
     const credentials = ctx.get('credentials')
     for (const [field, ref] of Object.entries(secretPatch)) {
       const value = patch[field]
@@ -1128,45 +1371,78 @@ function publicSettings() {
   const settings = readSettings()
   return {
     enableImage: settings.enableImage,
-    enableVideo: settings.enableVideo,
+    enableAgnesImage: settings.enableAgnesImage,
+    enableAgnesVideo: settings.enableAgnesVideo,
     apiKeyEnv: settings.apiKeyEnv,
     accountIdEnv: settings.accountIdEnv,
     accountId: settings.accountId,
     model: settings.model,
     outputDir: settings.outputDir,
-    zhipuRef: settings.zhipuRef,
-    videoModel: settings.videoModel,
-    videoSize: settings.videoSize,
-    videoDuration: settings.videoDuration,
-    videoOutputDir: settings.videoOutputDir,
+    agnesBaseUrl: settings.agnesBaseUrl,
+    agnesImageModel: settings.agnesImageModel,
+    agnesImageSize: settings.agnesImageSize,
+    agnesImageRatio: settings.agnesImageRatio,
+    agnesOutputDir: settings.agnesOutputDir,
+    agnesVideoModel: settings.agnesVideoModel,
+    agnesVideoSize: settings.agnesVideoSize,
+    agnesVideoAspect: settings.agnesVideoAspect,
+    agnesVideoDuration: settings.agnesVideoDuration,
+    agnesVideoOutputDir: settings.agnesVideoOutputDir,
   }
 }
 
 /**
  * Normalize the `mode` argument.
  * @param raw - caller value.
- * @returns one of the three modes.
+ * @returns one of the three Agnes modes.
  */
-function normalizeMode(raw) {
+function normalizeVideoMode(raw) {
   const value = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
-  if (value === '' || value === 'single') return 'single'
-  if (value === 'relay' || value === 'storyboard') return value
-  throw new Error(`mode 只能是 single / relay / storyboard，收到 ${JSON.stringify(raw)}`)
+  if (value === '') return 'text'
+  if (AGNES_VIDEO_MODES.includes(value)) return value
+  throw new Error(`mode 只能是 ${AGNES_VIDEO_MODES.join(' / ')}，收到 ${JSON.stringify(raw)}`)
 }
 
 /**
- * Clamp one integer argument into an inclusive range.
- * @param value - candidate.
- * @param min - lower bound.
- * @param max - upper bound.
- * @param label - parameter name.
- * @returns the integer.
+ * Normalize an array of media URLs.
+ * @param raw - caller value.
+ * @param label - parameter name for failure messages.
+ * @returns the normalized URL list.
  */
-function clampInteger(value, min, max, label) {
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new Error(`${label} 必须是 ${min}-${max} 之间的整数，收到 ${String(value)}`)
+function normalizeMediaList(raw, label) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  for (let index = 0; index < raw.length; index += 1) {
+    const url = normalizeMediaUrl(raw[index], `${label}[${index}]`)
+    if (url !== undefined) out.push(url)
   }
-  return value
+  return out
+}
+
+/**
+ * Normalize reference video objects.
+ * @param raw - caller value.
+ * @returns the normalized reference list.
+ */
+function normalizeVideoRefs(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  for (let index = 0; index < raw.length; index += 1) {
+    const item = raw[index]
+    if (item === null || typeof item !== 'object') throw new Error(`videos[${index}] 必须是对象`)
+    const url = normalizeMediaUrl(item.url, `videos[${index}].url`)
+    if (url === undefined) throw new Error(`videos[${index}].url 不能为空`)
+    const entry = { url }
+    if (item.start_seconds !== undefined) {
+      if (!Number.isFinite(item.start_seconds) || item.start_seconds < 0) {
+        throw new Error(`videos[${index}].start_seconds 必须是非负数`)
+      }
+      entry.start_seconds = item.start_seconds
+    }
+    if (item.require_audio !== undefined) entry.require_audio = item.require_audio === true
+    out.push(entry)
+  }
+  return out
 }
 
 /**
@@ -1174,13 +1450,13 @@ function clampInteger(value, min, max, label) {
  * @param workspace - session workspace root.
  * @param directory - configured output directory.
  * @param out - caller path or file name.
- * @param mode - generation mode, used for the default name.
+ * @param prefix - file-name prefix used when `out` is omitted.
  * @returns an absolute path inside the workspace.
  */
-async function resolveOutputPath(workspace, directory, out, mode) {
+async function resolveOutputPath(workspace, directory, out, prefix) {
   let target
   if (typeof out !== 'string' || out.trim() === '') {
-    target = join(directory, fileName(`ai-video-${mode}`, 'mp4'))
+    target = join(directory, fileName(prefix, 'mp4'))
   } else {
     const trimmed = out.trim()
     target = isAbsolute(trimmed) ? resolve(trimmed) : resolve(workspace, trimmed)
@@ -1209,7 +1485,7 @@ async function resolveOutputPath(workspace, directory, out, mode) {
 
 /**
  * Test seam for the offline security harness: URL policy is asserted without a live API.
- * Production code only reaches it through `downloadVideo`.
+ * Production code only reaches it through the download helpers.
  */
 const __internals = { assertDownloadUrl, assertInsideWorkspace }
 

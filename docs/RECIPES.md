@@ -1,83 +1,100 @@
-# 视频编排：单条 / 接力式 / 分镜式
+# Agnes 生图与生视频用法
 
-`ai_video` 的 `mode` 参数决定编排方式。三种模式共用同一个异步管线：
+两个工具都走 Agnes 的 OpenAI 兼容接口（默认 Base URL `https://apihub.agnes-ai.com`；
+国内站 Key 需在设置页把 Base URL 改成 `https://api.agnes-ai.cn`），设置页填一次
+Agnes API Key 即可共用。
 
-1. `POST /videos/generations` 提交任务，拿到 `id`；
-2. 每 5 秒轮询 `GET /async-result/{id}`，直到 `SUCCESS` / `FAIL`；
-3. 成功立刻下载临时链接（智谱返回的是临时 URL）；
-4. 需要拼接时用 ffmpeg 合成，最后只把工作区内的路径交回会话。
+## 生图 `agnes_image`
 
-## 1. single（默认）
-
-```jsonc
-{ "prompt": "镜头缓慢向前推进，晨雾中的松林", "size": "1280x960", "duration": 5 }
-```
-
-给了 `image` 就是图生视频（首帧），示例：
+### 文生图
 
 ```jsonc
-{ "prompt": "镜头缓慢拉远", "image": "ai-images/ai-20261129-101500-ab12cd.jpg" }
+{ "prompt": "白色影棚里的玻璃立方体，柔和阴影，高细节", "size": "1K", "ratio": "1:1" }
 ```
 
-## 2. relay（首尾帧接力）
+`size` 支持 `1K` / `2K` / `3K` / `4K`，也可传 `1024x768` 这类像素尺寸（此时忽略 `ratio`）。
+`ratio` 支持 `1:1` / `3:4` / `4:3` / `16:9` / `9:16` / `2:3` / `3:2` / `21:9`。
 
-上一段的最后一帧自动抽出来，作为下一段的首帧，串成一条长片；实测流程等价于
-`chain-test.sh`（`ffmpeg -sseof -0.1 -frames:v 1` 抽尾帧）。
-
-```jsonc
-{ "mode": "relay", "clips": 3, "prompt": "镜头缓慢向前推进", "image": "chain-first.jpg", "size": "1280x960" }
-```
-
-- `clips` 范围 1-6，默认 2；`image` 可选（不填则第一段走文生视频）。
-- 每段的尾帧落在临时目录，成片完成后自动清理；被取消时同样清理。
-- 需要本机有 `ffmpeg`（抽帧与拼接都依赖它）。
-
-## 3. storyboard（分镜批量出片）
-
-`shots` 是分镜数组，每项 `{ prompt, image? }`；逐镜提交、并行等待，最后按 `fade`
-交叉淡化拼接（`fade: 0` 为硬切），等价于 `storyboard.py` 的 xfade 链。
+### 图生图
 
 ```jsonc
 {
-  "mode": "storyboard",
-  "fade": 0.6,
-  "shots": [
-    { "prompt": "清晨森林，镜头缓慢推进" },
-    { "prompt": "溪水特写，光斑闪烁" },
-    { "prompt": "远景山脊，云海流动", "image": "frame-03.jpg" }
-  ]
+  "prompt": "把这张图改成电影感赛博朋克风格，保留主体与构图",
+  "size": "1K",
+  "ratio": "16:9",
+  "image": ["ai-images/ai-20261206-101500-ab12cd.jpg"]
 }
 ```
 
-- 最多 8 个分镜；每个 prompt ≤ 512 字符。
-- 任一镜失败即整体失败，错误信息会带任务 id；已下载的分镜保留在临时目录直到
-  工具返回（无论成功或失败都会清理）。
-- 单镜时不做拼接，直接输出该段。
+`image` 中的工作区相对路径会读成 data URI；公网 URL 原样传给 Agnes。
 
-## 取消语义
+### 多图合成
 
-工具跟随 `exec.signal`：取消会立即停止轮询/下载并清理临时目录。智谱没有撤销接口，
-已提交的远端任务会按其自身超时结束，不会产生本地孤儿进程或临时文件；错误信息会
-写明这一点。
+```jsonc
+{
+  "prompt": "把两个角色合成到同一场战斗里，动态光效，电影构图",
+  "size": "2K",
+  "ratio": "16:9",
+  "image": ["https://example.com/a.png", "https://example.com/b.png"]
+}
+```
 
-## 参数速查
+## 生视频 `agnes_video`
 
-| 参数 | 说明 |
+视频是异步任务：Host 提交 `POST /v1/videos`，拿到 `video_id`，每 2 秒轮询
+`GET /agnesapi?video_id=...&model_name=...`，完成后下载到工作区。
+
+### 文生视频
+
+```jsonc
+{
+  "mode": "text",
+  "prompt": "雨后的未来城市街道，霓虹灯倒映在地面，一辆银色跑车缓慢驶过，电影级运镜",
+  "seconds": 5,
+  "size": "720P",
+  "aspect_ratio": "16:9"
+}
+```
+
+### 首尾帧控制
+
+```jsonc
+{
+  "mode": "keyframe",
+  "prompt": "人物从首帧姿态自然转身走向窗边，镜头缓慢推进，平滑过渡到尾帧构图",
+  "seconds": 5,
+  "first_frame": "https://example.com/first.png",
+  "last_frame": "https://example.com/last.png"
+}
+```
+
+`first_frame` 与 `last_frame` 至少给一个，且都必须是公网 URL。
+
+### 多模态参考
+
+```jsonc
+{
+  "mode": "reference",
+  "prompt": "以 <Picture 1> 中的角色和美术风格为参考，角色在花田中奔跑，低机位跟拍",
+  "seconds": 5,
+  "aspect_ratio": "9:16",
+  "images": ["https://example.com/character.png"]
+}
+```
+
+`images` 最多 8 张（flash 5 张），`audios` 最多 3 段，`videos` 最多 1 个（flash 不支持）。
+提示词里用 `<Picture N>` / `<Audio N>` / `<Video N>` 指代对应素材。
+
+## 参数限制速查
+
+| 参数 | 规则 |
 |---|---|
-| `mode` | `single` / `relay` / `storyboard` |
-| `clips` | relay 段数，1-6，默认 2 |
-| `shots` | storyboard 分镜数组（≤8） |
-| `image` | single/relay 的首帧（工作区内 jpeg/png/webp） |
-| `model` | 默认取设置页；`cogvideox-flash`（5s、仅首帧）或 `cogvideox-3`（5/10s、可首尾帧） |
-| `size` | 默认 `1280x960`；flash 支持 `1280x960` / `1920x1080` / `1080x1920` |
-| `duration` | flash 仅 5；`cogvideox-3` 支持 5 或 10 |
-| `fade` | 拼接淡化秒数，默认 0.6，0 为硬切 |
-| `watermark` | 是否保留平台水印，默认 false |
-| `out` | 输出文件名或工作区内相对路径 |
+| `seconds` | 4-12 的整数 |
+| `size`（视频） | `720P` / `1080P` / `1K` / `2K`；`agnes-video-2.5-flash` 仅 `720P` |
+| `aspect_ratio` | `21:9` / `16:9` / `4:3` / `1:1` / `3:4` / `9:16` |
+| 素材 | 公网可访问 URL，Agnes 服务端自行拉取 |
+| 模式互斥 | `text` 不收素材；`keyframe` 只收首/尾帧；`reference` 至少一类参考素材 |
 
+## 环境变量（仅离线测试用）
 
-## 已知限制
-
-- **内容安全审核**：智谱对提示词与参考图做审核，可能误杀正常描述（实测「镜头缓慢拉远，湖面…」被拒，换成英文中性描述即通过）。失败信息会原样带回审核原因，重试时换更中性的描述即可。
-- **远端任务不可撤销**：取消只停止本地轮询/下载并清理临时目录；已提交的远端任务会按其超时自行结束，接口没有撤销入口。
-- **拼接依赖 ffmpeg**：relay / storyboard 的抽尾帧与合成需要本机 `ffmpeg`、`ffprobe`。
+- `DSH_MEDIA_AGNES_BASE_URL`：把 Agnes 请求指向本地 mock（会放行 HTTP 环回地址）。

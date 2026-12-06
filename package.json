@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-media",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "AI media toolkit: text-to-image via Cloudflare Workers AI, text/image-to-video via Zhipu CogVideoX, with an integrated settings page",
+  "description": "AI media toolkit: text-to-image via Cloudflare Workers AI (ai_image), Agnes image generation/editing (agnes_image) and Agnes video generation (agnes_video), with an integrated settings page.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
