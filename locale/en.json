@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "AI Media Studio",
-    "description": "Image generation through Cloudflare Workers AI (FLUX.2 [klein] by default) or Agnes Image 2.5 Flash (text-to-image, image-to-image, multi-image composition), plus Agnes Video 2.5 (text-to-video, keyframes, multimodal reference). The settings page offers independent toggles for ai_image / agnes_image / agnes_video; keys are stored by reference name (CF_API_TOKEN / CF_ACCOUNT_ID / AGNES_API_KEY) and never echoed here. Changes take effect without a restart.",
+    "description": "Image generation through Cloudflare Workers AI (FLUX.2 [klein] by default) or Agnes Image 2.5 Flash (text-to-image, image-to-image, multi-image composition); video generation through Agnes Video 2.5 (text-to-video, keyframes, multimodal reference). Each tool has its own switch on the settings page; keys live in the credential store by reference name, never in configuration. Changes apply immediately without a restart.",
     "detail": "docs/DETAIL.md"
   },
   "settings": {
