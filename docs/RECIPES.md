@@ -1,10 +1,10 @@
-# Agnes 生图与生视频用法
+# Agnes 图片生成与视频生成用法
 
 两个工具都走 Agnes 的 OpenAI 兼容接口（默认 Base URL `https://apihub.agnes-ai.com`；
 国内站 Key 需在设置页把 Base URL 改成 `https://api.agnes-ai.cn`），设置页填一次
 Agnes API Key 即可共用。
 
-## 生图 `agnes_image`
+## 图片生成 `agnes_image`
 
 ### 文生图
 
@@ -39,7 +39,7 @@ Agnes API Key 即可共用。
 }
 ```
 
-## 生视频 `agnes_video`
+## 视频生成 `agnes_video`
 
 视频是异步任务：Host 提交 `POST /v1/videos`，拿到 `video_id`，每 2 秒轮询
 `GET /agnesapi?video_id=...&model_name=...`，完成后下载到工作区。

@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
     const NS = 'dshMedia'
     const RPC_ENDPOINT = 'dsh-media/settings'
     /** Bumped whenever the page needs a fresh browser bundle; visible in the footer. */
-    const BUILD = 16
+    const BUILD = 17
     try { console.info('[dsh-media] client bundle loaded, build', BUILD) } catch {}
 
     const CSS = `
@@ -70,12 +70,12 @@ window.__ModuleLoader__.load({
       zh: {
         title: 'AI视觉创作助手',
         cfAccountTitle: '账号',
-        cfParamsTitle: '生图',
+        cfParamsTitle: '图片生成',
         cfParamsHint: 'Workers AI（默认 FLUX.2 [klein]）文生图，输出到工作区。',
         agnesAccountTitle: '账号',
         agnesTitle: 'Agnes',
         cloudTitle: 'Cloudflare',
-        enableImage: '启用 Cloudflare 生图',
+        enableImage: '启用 Cloudflare 图片生成',
         cfToken: 'API Key',
         cfAccount: 'Account ID',
         cfAccountHint: '留空则读取凭据引用 CF_ACCOUNT_ID。',
@@ -83,16 +83,16 @@ window.__ModuleLoader__.load({
         imageDir: '默认输出目录',
         agnesKey: 'API Key',
         agnesBase: 'Base URL',
-        agnesImageTitle: '生图',
+        agnesImageTitle: '图片生成',
         agnesImageHint: 'Agnes Image 2.5 Flash：文生图、图生图、多图合成，按 1K-4K 档位与画幅输出。',
-        enableAgnesImage: '启用 Agnes 生图',
+        enableAgnesImage: '启用 Agnes 图片生成',
         agnesImageModel: '默认模型',
         agnesImageSize: '默认分辨率',
         agnesImageRatio: '默认比例',
         agnesDir: '默认输出目录',
-        agnesVideoTitle: '生视频',
+        agnesVideoTitle: '视频生成',
         agnesVideoHint: 'Agnes Video 2.5：文生视频、首尾帧控制、多模态参考；参考素材只支持公网 URL；flash 仅 720P 且不支持参考视频。',
-        enableAgnesVideo: '启用 Agnes 生视频',
+        enableAgnesVideo: '启用 Agnes 视频生成',
         agnesVideoModel: '默认模型',
         agnesVideoSize: '默认分辨率',
         agnesVideoAspect: '默认比例',
@@ -119,7 +119,7 @@ window.__ModuleLoader__.load({
       en: {
         title: 'AI image & video',
         cfAccountTitle: 'Account',
-        cfParamsTitle: 'Image',
+        cfParamsTitle: 'Image generation',
         cfParamsHint: 'Text-to-image through Workers AI (FLUX.2 [klein] by default), written into the workspace.',
         agnesAccountTitle: 'Account',
         agnesTitle: 'Agnes',
@@ -132,14 +132,14 @@ window.__ModuleLoader__.load({
         imageDir: 'Default output dir',
         agnesKey: 'API Key',
         agnesBase: 'Base URL',
-        agnesImageTitle: 'Image',
+        agnesImageTitle: 'Image generation',
         agnesImageHint: 'Agnes Image 2.5 Flash: text-to-image, image-to-image and multi-image composition at 1K-4K tiers and any supported ratio.',
         enableAgnesImage: 'Enable Agnes image generation',
         agnesImageModel: 'Default model',
         agnesImageSize: 'Default resolution',
         agnesImageRatio: 'Default ratio',
         agnesDir: 'Default output dir',
-        agnesVideoTitle: 'Video',
+        agnesVideoTitle: 'Video generation',
         agnesVideoHint: 'Agnes Video 2.5: text-to-video, keyframe control and multimodal reference; reference media must be public URLs; flash is 720P-only and rejects reference videos.',
         enableAgnesVideo: 'Enable Agnes video generation',
         agnesVideoModel: 'Default model',
